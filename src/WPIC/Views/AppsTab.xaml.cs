@@ -24,6 +24,7 @@ public partial class AppsTab : UserControl
     };
 
     private List<AppItemVm> _items = new();
+    private Task? _catalogTask;
     private AppCatalog? _catalog;
     private Dictionary<AppPackage, AppItemVm> _vmByApp = new();
     private List<UpgradeItemVm> _upgrades = new();
@@ -32,7 +33,7 @@ public partial class AppsTab : UserControl
     private bool _updatesChecked;
     private bool _updatesChecking;
     private bool _busy;
-    private bool _bootstrapping;
+    private readonly SemaphoreSlim _bootstrapGate = new(1, 1);
     private bool _wingetInstalled;
     private bool _wingetChecking;
     private bool _wingetInstalling;
@@ -65,7 +66,18 @@ public partial class AppsTab : UserControl
         {
             if (_loaded) return;
             _loaded = true;
-            await LoadCatalogAsync();
+            await EnsureCatalogAsync();
+            BuildCatalog();
+            UpdateCatalogSelectionCount();
+
+            var cache = CatalogVersionService.LoadCache();
+            foreach (var item in _items)
+                if (item.Pkg.WingetId.Length > 0 && cache.TryGetValue(item.Pkg.WingetId, out var version))
+                    item.VersionRaw = version;
+
+            await RefreshStatusesAsync();
+            _ = EnrichCatalogIconsAsync();
+
             await RefreshWingetStateAsync();
             if (_wingetInstalled) _ = RefreshCatalogVersionsAsync();
             await CheckUpdatesAsync(auto: true);
@@ -81,7 +93,10 @@ public partial class AppsTab : UserControl
 
     // ---------- каталог ----------
 
-    private async Task LoadCatalogAsync()
+    private async Task EnsureCatalogAsync() => await (_catalogTask ??= LoadCatalogDataAsync());
+
+    /// <summary>Читает каталог с диска. Не трогает интерфейс: может выполниться до его создания.</summary>
+    private async Task LoadCatalogDataAsync()
     {
         try
         {
@@ -96,17 +111,14 @@ public partial class AppsTab : UserControl
                 {
                     if (args.PropertyName == nameof(AppItemVm.IsSelected)) UpdateCatalogSelectionCount();
                 };
-            UpdateCatalogSelectionCount();
 
-            BuildCatalog();
-
-            var cache = CatalogVersionService.LoadCache();
-            foreach (var item in _items)
-                if (item.Pkg.WingetId.Length > 0 && cache.TryGetValue(item.Pkg.WingetId, out var version))
-                    item.VersionRaw = version;
-
-            await RefreshStatusesAsync();
-            _ = EnrichCatalogIconsAsync();
+            // Профиль мог быть загружен до того, как каталог прочитался с диска.
+            if (_pendingAppSelection != null)
+            {
+                var ids = new HashSet<string>(_pendingAppSelection, StringComparer.OrdinalIgnoreCase);
+                _pendingAppSelection = null;
+                ApplySelectionCore(ids);
+            }
         }
         catch (Exception ex)
         {
@@ -134,6 +146,8 @@ public partial class AppsTab : UserControl
 
     private async Task RefreshCatalogVersionsAsync()
     {
+        // Свежий кэш — не тратим десятки запусков winget на каждый старт
+        if (CatalogVersionService.IsCacheFresh()) return;
         try
         {
             var ids = _items.Select(i => i.Pkg.WingetId).Where(id => id.Length > 0).ToList();
@@ -153,14 +167,16 @@ public partial class AppsTab : UserControl
 
     private void BuildCatalog()
     {
+        if (_catalog == null) return;
         PanelCatalog.Children.Clear();
         var template = (DataTemplate)Resources["CatalogRowTemplate"];
-        var groups = _catalog!.Categories
-            .Where(c => c.Apps.Count > 0)
+        var filter = TxtCatalogFilter.Text.Trim();
+        var groups = _catalog.Categories
             .Select(c => new CategoryGroup(
                 string.IsNullOrEmpty(c.Key) ? c.Name : c.Key,
                 string.IsNullOrEmpty(c.Key) ? c.Name : L10n.T("apps.cat." + c.Key),
-                c.Apps.Select(a => _vmByApp[a]).ToList()))
+                c.Apps.Select(a => _vmByApp[a]).Where(vm => MatchesFilter(vm, filter)).ToList()))
+            .Where(g => g.Apps.Count > 0)
             .OrderByDescending(g => g.Key == "popular")
             .ToList();
 
@@ -170,55 +186,63 @@ public partial class AppsTab : UserControl
                 ? icon
                 : CategoryIcons["system"];
 
-            var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            title.Children.Add(new System.Windows.Shapes.Path
-            {
-                Width = 18, Height = 18, Stretch = Stretch.Uniform,
-                Data = Geometry.Parse(geometry),
-                StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-                Stroke = (Brush)FindResource(gradient), VerticalAlignment = VerticalAlignment.Center
-            });
-            title.Children.Add(new TextBlock
-            {
-                Text = group.Name, FontWeight = FontWeights.SemiBold, FontSize = 14,
-                Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
-            });
-            title.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                Child = CreateBadgeText(group.Apps.Count.ToString())
-            });
-
             var expander = new Expander
             {
-                Header = title,
+                Header = CategoryHeader.Create(geometry, gradient, group.Name, group.Apps.Count.ToString()),
                 Content = new ItemsControl { ItemsSource = group.Apps, ItemTemplate = template },
                 Margin = new Thickness(0, 0, 0, 10),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
             expander.Expanded += (_, _) => _catalogExpanded[group.Key] = true;
             expander.Collapsed += (_, _) => _catalogExpanded[group.Key] = false;
-            expander.IsExpanded = _catalogExpanded.TryGetValue(group.Key, out var open)
-                ? open
-                : group.Key == "popular";
+            // при активном фильтре группы раскрыты, иначе совпадения остались бы скрытыми
+            expander.IsExpanded = filter.Length > 0 ||
+                                  (_catalogExpanded.TryGetValue(group.Key, out var open) ? open : group.Key == "popular");
             PanelCatalog.Children.Add(expander);
         }
     }
 
-    private TextBlock CreateBadgeText(string text)
+    private static bool MatchesFilter(AppItemVm item, string filter) =>
+        filter.Length == 0 ||
+        item.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase) ||
+        item.Description.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
+
+    private void TxtCatalogFilter_TextChanged(object sender, TextChangedEventArgs e)
     {
-        var block = new TextBlock { Text = text, FontSize = 11 };
-        block.SetResourceReference(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-        return block;
+        TxtCatalogFilterHint.Visibility =
+            string.IsNullOrEmpty(TxtCatalogFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
+        BuildCatalog();
+    }
+
+    // ---------- профиль ----------
+
+    /// <summary>Идентификаторы отмеченных приложений — для сохранения профиля.</summary>
+    public IReadOnlyList<string> SelectedAppIds =>
+        _items.Where(i => i.IsSelected).Select(i => i.Pkg.Id).ToList();
+
+    private string[]? _pendingAppSelection;
+
+    /// <summary>Отмечает приложения из профиля. До загрузки каталога выбор запоминается.</summary>
+    public void ApplyAppSelection(IEnumerable<string> appIds)
+    {
+        var ids = new HashSet<string>(appIds, StringComparer.OrdinalIgnoreCase);
+        if (_catalog == null || _items.Count == 0)
+        {
+            _pendingAppSelection = ids.ToArray();
+            return;
+        }
+        ApplySelectionCore(ids);
+    }
+
+    private void ApplySelectionCore(HashSet<string> ids)
+    {
+        foreach (var item in _items) item.IsSelected = ids.Contains(item.Pkg.Id);
+        UpdateCatalogSelectionCount();
     }
 
     private async Task EnrichCatalogIconsAsync()
     {
         var dispatcher = Application.Current.Dispatcher;
-        using var gate = new SemaphoreSlim(6);
-
         var entries = _items
             .Where(i => i.Pkg.InstallTargets.Count > 0)
             .GroupBy(i => i.Pkg.InstallTargets[0], StringComparer.OrdinalIgnoreCase)
@@ -226,16 +250,11 @@ public partial class AppsTab : UserControl
             .Take(40)
             .ToList();
 
-        var tasks = entries.Select(async entry =>
+        await IconService.ForEachBoundedAsync(entries, 6, async entry =>
         {
-            await gate.WaitAsync();
             try
             {
-                string? homepage = null;
-                try { homepage = (await PackageMetaService.GetAsync(entry.Id))?.Homepage; } catch { }
-                var bytes = await IconService.FetchIconBytesAsync(homepage, packageId: entry.Id);
-                if (bytes == null) return;
-                var source = IconService.ToImageSource(bytes);
+                var source = await IconService.LoadForPackageAsync(entry.Id);
                 if (source == null) return;
                 await dispatcher.InvokeAsync(() =>
                 {
@@ -246,17 +265,19 @@ public partial class AppsTab : UserControl
             {
                 // иконка не критична — останется цветная плитка
             }
-            finally
-            {
-                gate.Release();
-            }
         });
-
-        await Task.WhenAll(tasks);
     }
 
-    private void UpdateCatalogSelectionCount() =>
+    private void UpdateCatalogSelectionCount()
+    {
+        // Каталог может читаться в фоне — обновляем подпись только в потоке интерфейса.
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(UpdateCatalogSelectionCount);
+            return;
+        }
         TxtCatalogStatus.Text = L10n.T("apps.catalog.selected", _items.Count(i => i.IsSelected));
+    }
 
     private async void BtnInstallSelected_Click(object sender, RoutedEventArgs e)
     {
@@ -363,39 +384,33 @@ public partial class AppsTab : UserControl
     private async Task EnrichUpgradeIconsAsync(List<UpgradeItemVm> vms)
     {
         var dispatcher = Application.Current.Dispatcher;
-        using var gate = new SemaphoreSlim(6);
-
-        var tasks = vms.Take(40).Select(async vm =>
+        await IconService.ForEachBoundedAsync(vms.Take(40), 6, async vm =>
         {
-            await gate.WaitAsync();
             try
             {
-                string? homepage = null;
-                try { homepage = (await PackageMetaService.GetAsync(vm.Id))?.Homepage; } catch { }
-                var bytes = await IconService.FetchIconBytesAsync(homepage, packageId: vm.Id);
-                if (bytes == null) return;
-                await dispatcher.InvokeAsync(() => vm.Icon = IconService.ToImageSource(bytes));
+                var source = await IconService.LoadForPackageAsync(vm.Id);
+                if (source == null) return;
+                await dispatcher.InvokeAsync(() => vm.Icon = source);
             }
             catch
             {
                 // иконка не критична — останется цветная плитка
             }
-            finally
-            {
-                gate.Release();
-            }
         });
-
-        await Task.WhenAll(tasks);
     }
 
     private async void BtnCheckUpdates_Click(object sender, RoutedEventArgs e) =>
         await CheckUpdatesAsync(auto: false);
 
-    private async void BtnUpgradeSelected_Click(object sender, RoutedEventArgs e)
+    private async void BtnUpgradeSelected_Click(object sender, RoutedEventArgs e) =>
+        await UpgradeAsync(_upgrades.Where(u => u.IsSelected).ToList());
+
+    private async void BtnUpgradeAll_Click(object sender, RoutedEventArgs e) =>
+        await UpgradeAsync(_upgrades.ToList());
+
+    private async Task UpgradeAsync(List<UpgradeItemVm> selected)
     {
         if (_busy) return;
-        var selected = _upgrades.Where(u => u.IsSelected).ToList();
         if (selected.Count == 0)
         {
             ThemedMessageBox.Show(L10n.T("apps.err.noneSelectedUpd"), L10n.T("apps.upgrade.title"),
@@ -407,6 +422,7 @@ public partial class AppsTab : UserControl
 
         _busy = true;
         BtnUpgradeSelected.IsEnabled = false;
+        BtnUpgradeAll.IsEnabled = false;
         try
         {
             foreach (var item in selected)
@@ -420,6 +436,7 @@ public partial class AppsTab : UserControl
         {
             _busy = false;
             BtnUpgradeSelected.IsEnabled = true;
+            BtnUpgradeAll.IsEnabled = true;
             await RefreshStatusesAsync();
             await CheckUpdatesAsync(auto: false);
         }
@@ -489,67 +506,50 @@ public partial class AppsTab : UserControl
     private async Task EnrichResultsAsync(List<SearchResultVm> vms, CancellationToken ct)
     {
         var dispatcher = Application.Current.Dispatcher;
-        using var gate = new SemaphoreSlim(6);
         var uiLang = L10n.CurrentLanguage;
 
-        var tasks = vms.Take(25).Select(async vm =>
+        await IconService.ForEachBoundedAsync(vms.Take(25), 6, async vm =>
         {
-            try
+            // 1) Локализованный манифест из winget-pkgs
+            ManifestInfo? info = null;
+            try { info = await PackageMetaService.GetAsync(vm.Id, ct); } catch { }
+
+            var description = info?.Description;
+            var homepage = info?.Homepage;
+            var descLang = LocaleToLang(info?.Locale);
+
+            // 2) Fallback: `winget show` (описание на языке ОС)
+            if (string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(homepage))
             {
-                await gate.WaitAsync(ct);
-                try
+                PackageDetails? fallback = null;
+                try { fallback = await WingetService.ShowDetailsAsync(vm.Id, ct); } catch { }
+                if (string.IsNullOrWhiteSpace(description))
                 {
-                    // 1) Локализованный манифест из winget-pkgs
-                    ManifestInfo? info = null;
-                    try { info = await PackageMetaService.GetAsync(vm.Id, ct); } catch { }
-
-                    var description = info?.Description;
-                    var homepage = info?.Homepage;
-                    var descLang = LocaleToLang(info?.Locale);
-
-                    // 2) Fallback: `winget show` (описание на языке ОС)
-                    if (string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(homepage))
-                    {
-                        PackageDetails? fallback = null;
-                        try { fallback = await WingetService.ShowDetailsAsync(vm.Id, ct); } catch { }
-                        if (string.IsNullOrWhiteSpace(description))
-                        {
-                            description = fallback?.Description;
-                            descLang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-                        }
-                        homepage ??= fallback?.Homepage;
-                    }
-
-                    // 3) Описание на языке интерфейса: при несовпадении — перевод
-                    if (!string.IsNullOrWhiteSpace(description) && descLang != null && descLang != uiLang)
-                    {
-                        try { description = await TranslationService.TranslateAsync(description!, descLang, uiLang, ct); }
-                        catch { }
-                    }
-
-                    byte[]? iconBytes = null;
-                    try { iconBytes = await IconService.FetchIconBytesAsync(homepage, ct, vm.Id); } catch { }
-
-                    await dispatcher.InvokeAsync(() =>
-                    {
-                        if (ct.IsCancellationRequested) return;
-                        vm.Description = string.IsNullOrWhiteSpace(description)
-                            ? L10n.T("apps.desc.unavailable")
-                            : description!;
-                        vm.Icon = IconService.ToImageSource(iconBytes);
-                    });
+                    description = fallback?.Description;
+                    descLang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
                 }
-                finally
-                {
-                    gate.Release();
-                }
+                homepage ??= fallback?.Homepage;
             }
-            catch (OperationCanceledException)
+
+            // 3) Описание на языке интерфейса: при несовпадении — перевод
+            if (!string.IsNullOrWhiteSpace(description) && descLang != null && descLang != uiLang)
             {
+                try { description = await TranslationService.TranslateAsync(description!, descLang, uiLang, ct); }
+                catch { }
             }
-        });
 
-        await Task.WhenAll(tasks);
+            byte[]? iconBytes = null;
+            try { iconBytes = await IconService.FetchIconBytesAsync(homepage, ct, vm.Id); } catch { }
+
+            await dispatcher.InvokeAsync(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                vm.Description = string.IsNullOrWhiteSpace(description)
+                    ? L10n.T("apps.desc.unavailable")
+                    : description!;
+                vm.Icon = IconService.ToImageSource(iconBytes);
+            });
+        }, ct);
 
         if (!ct.IsCancellationRequested)
             _ = dispatcher.BeginInvoke(() =>
@@ -595,6 +595,37 @@ public partial class AppsTab : UserControl
             vm.CanInstall = true;
         }
         await RefreshStatusesAsync();
+    }
+
+    /// <summary>Удаление найденного пакета через winget.</summary>
+    private async void BtnUninstallSearch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not SearchResultVm vm) return;
+        if (!vm.CanInstall || _busy) return;
+
+        if (!Confirm(L10n.T("apps.confirm.uninstall", vm.Name, vm.Id))) return;
+        if (!await EnsureWingetAsync()) return;
+
+        vm.CanInstall = false;
+        try
+        {
+            var code = await WingetService.UninstallAsync(vm.Name, vm.Id, _progress);
+            if (code != 0)
+            {
+                LogService.Log(L10n.T("apps.log.uninstallError", vm.Name, code));
+                ThemedMessageBox.Show(L10n.T("apps.err.uninstall", vm.Name, code), L10n.T("apps.err.title"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning, Window.GetWindow(this));
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(L10n.T("apps.log.uninstallError", vm.Name, ex.Message));
+        }
+        finally
+        {
+            vm.CanInstall = true;
+            await RefreshStatusesAsync();
+        }
     }
 
     // ---------- winget ----------
@@ -668,8 +699,9 @@ public partial class AppsTab : UserControl
 
     private async Task<bool> EnsureWingetAsync()
     {
-        if (_bootstrapping) return false;
-        _bootstrapping = true;
+        // Семафор вместо флага: второй вызывающий дожидается первой установки,
+        // а не получает молчаливое «winget недоступен».
+        await _bootstrapGate.WaitAsync();
         try
         {
             if (await WingetService.IsAvailableAsync()) return true;
@@ -679,7 +711,7 @@ public partial class AppsTab : UserControl
             if (await WingetBootstrapService.InstallAsync(_progress)) return true;
         }
         catch (Exception ex) { LogService.Log(ex.Message); }
-        finally { _bootstrapping = false; }
+        finally { _bootstrapGate.Release(); }
         ThemedMessageBox.Show(L10n.T("apps.err.wingetMissing"), L10n.T("apps.err.title"),
             MessageBoxButton.OK, MessageBoxImage.Warning, Window.GetWindow(this));
         return false;

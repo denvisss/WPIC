@@ -115,6 +115,13 @@
                     <Button x:Name="BtnRestorePoint" Content="{loc:L10n tweaks.restorePoint}" Margin="0,0,8,8" Click="BtnRestorePoint_Click"/>
                     <Button x:Name="BtnRestoreBackup" Content="{loc:L10n tweaks.restoreBackup}" Margin="0,0,8,8" Click="BtnRestoreBackup_Click"/>
                 </WrapPanel>
+                <Grid Width="360" HorizontalAlignment="Left" Margin="0,0,0,4">
+                    <TextBox x:Name="TxtTweakFilter" Padding="8,6" FontSize="13"
+                             TextChanged="TxtTweakFilter_TextChanged"/>
+                    <TextBlock x:Name="TxtTweakFilterHint" Text="{loc:L10n tweaks.filterHint}"
+                               Foreground="{DynamicResource Brush.TextSecondary}" Margin="10,0,0,0"
+                               VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Success}" VerticalAlignment="Center"/>
                     <TextBlock Text="{loc:L10n tweaks.risk.green}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>

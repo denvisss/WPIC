@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Markup;
@@ -117,28 +118,45 @@ public class L10nExtension : MarkupExtension
             target.TargetObject is DependencyObject obj &&
             target.TargetProperty is DependencyProperty dp)
         {
-            var weak = new WeakReference(obj);
-            PropertyChangedEventHandler? handler = null;
-            handler = (_, _) =>
-            {
-                if (weak.Target is not DependencyObject alive)
-                {
-                    L10n.Instance.PropertyChanged -= handler;
-                    return;
-                }
-                // Смена языка может прийти с чужого потока (тесты, фоновые задачи):
-                // DependencyObject принадлежит потоку своего Dispatcher.
-                var dispatcher = alive.Dispatcher;
-                if (dispatcher.HasShutdownFinished)
-                {
-                    L10n.Instance.PropertyChanged -= handler;
-                    return;
-                }
-                if (dispatcher.CheckAccess()) alive.SetValue(dp, L10n.Instance[Key]);
-                else dispatcher.BeginInvoke(() => alive.SetValue(dp, L10n.Instance[Key]));
-            };
-            L10n.Instance.PropertyChanged += handler;
+            // Слабая подписка: обработчик не держит элемент интерфейса живым,
+            // иначе закрытые окна и пересозданные панели копились бы до смены языка.
+            // Пересыльщик живёт в таблице ровно столько же, сколько сам элемент:
+            // WeakEventManager хранит его слабо, и без этого подписка иногда терялась бы.
+            var relay = Relays.GetValue(obj, target => new LanguageChangeRelay(target, dp, Key));
+            WeakEventManager<L10n, PropertyChangedEventArgs>.AddHandler(
+                L10n.Instance, nameof(L10n.PropertyChanged), relay.OnLanguageChanged);
         }
         return L10n.Instance[Key];
+    }
+
+    /// <summary>
+    /// Подписки на смену языка. Таблица держит пару «элемент — пересыльщик» как единое
+    /// целое: пересыльщик жив, пока жив элемент, и исчезает вместе с ним.
+    /// </summary>
+    private static readonly ConditionalWeakTable<DependencyObject, LanguageChangeRelay> Relays = new();
+
+    /// <summary>Пересылает смену языка в элемент интерфейса.</summary>
+    private sealed class LanguageChangeRelay
+    {
+        private readonly DependencyObject _target;
+        private readonly DependencyProperty _property;
+        private readonly string _key;
+
+        public LanguageChangeRelay(DependencyObject target, DependencyProperty property, string key)
+        {
+            _target = target;
+            _property = property;
+            _key = key;
+        }
+
+        public void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            // Смена языка может прийти с чужого потока (тесты, фоновые задачи):
+            // DependencyObject принадлежит потоку своего Dispatcher.
+            var dispatcher = _target.Dispatcher;
+            if (dispatcher.HasShutdownFinished) return;
+            if (dispatcher.CheckAccess()) _target.SetValue(_property, L10n.Instance[_key]);
+            else dispatcher.BeginInvoke(() => _target.SetValue(_property, L10n.Instance[_key]));
+        }
     }
 }

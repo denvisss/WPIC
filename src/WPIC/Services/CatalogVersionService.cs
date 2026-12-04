@@ -6,20 +6,30 @@ namespace WPIC.Services;
 /// <summary>
 /// Актуальные версии пакетов каталога из winget. Кэш на диске показывается сразу при запуске,
 /// затем версии обновляются в фоне (параллельные запросы search --id).
+/// Кэш считается свежим сутки: иначе при каждом запуске выполнялось бы по запросу
+/// на каждое приложение каталога.
 /// </summary>
 public static class CatalogVersionService
 {
+    private static readonly TimeSpan Ttl = TimeSpan.FromHours(24);
+
     private static string CachePath => Path.Combine(LogService.DataDirectory, "catalog-versions.json");
 
-    public static Dictionary<string, string> LoadCache()
+    public static Dictionary<string, string> LoadCache() => LoadCache(out _);
+
+    private static Dictionary<string, string> LoadCache(out DateTime fetchedUtc)
     {
+        fetchedUtc = DateTime.MinValue;
         try
         {
             if (File.Exists(CachePath))
             {
                 var cache = JsonSerializer.Deserialize<VersionCache>(File.ReadAllText(CachePath), Json.Options);
                 if (cache?.Versions != null)
+                {
+                    fetchedUtc = cache.FetchedUtc;
                     return new Dictionary<string, string>(cache.Versions, StringComparer.OrdinalIgnoreCase);
+                }
             }
         }
         catch
@@ -28,6 +38,10 @@ public static class CatalogVersionService
         }
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>Свеж ли кэш версий: если да, повторный обход winget не нужен.</summary>
+    public static bool IsCacheFresh() => LoadCache(out var fetchedUtc) is { Count: > 0 } &&
+                                        DateTime.UtcNow - fetchedUtc < Ttl;
 
     public static async Task RefreshAsync(
         IEnumerable<string> packageIds, Action<string, string> onVersion, CancellationToken ct = default)

@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.IO;
-using System.Net;
-using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -26,24 +24,10 @@ public class ManifestInfo
 /// </summary>
 public static class PackageMetaService
 {
-    private static readonly HttpClient Http = CreateHttp();
     private static readonly TimeSpan Ttl = TimeSpan.FromHours(24);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(12);
 
     private static string CacheDir => Path.Combine(LogService.DataDirectory, "manifests");
-
-    private static HttpClient CreateHttp()
-    {
-        var client = new HttpClient(new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.All
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(12)
-        };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WPIC/0.2 (package metadata)");
-        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        return client;
-    }
 
     /// <summary>Предпочтение языка описаний: system | ru | en (берётся из настроек языка интерфейса).</summary>
     public static string LanguagePreference { get; set; } = "system";
@@ -96,10 +80,9 @@ public static class PackageMetaService
             var listUrl =
                 $"https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/{letter}" +
                 $"/{Encode(publisher)}/{Encode(package)}";
-            using var listResponse = await Http.GetAsync(listUrl, ct);
-            if (!listResponse.IsSuccessStatusCode) return null;
+            var json = await Net.GetStringAsync(listUrl, Timeout, ct, "application/vnd.github+json");
+            if (json == null) return null;
 
-            var json = await listResponse.Content.ReadAsStringAsync(ct);
             var items = JsonSerializer.Deserialize<List<GhItem>>(json, Json.Options) ?? new List<GhItem>();
 
             Version? best = null;
@@ -140,10 +123,9 @@ public static class PackageMetaService
                 var rawUrl =
                     $"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/{letter}" +
                     $"/{Encode(publisher)}/{Encode(package)}/{Encode(bestName)}/{Encode(file)}";
-                using var response = await Http.GetAsync(rawUrl, ct);
-                if (!response.IsSuccessStatusCode) continue;
+                var yaml = await Net.GetStringAsync(rawUrl, Timeout, ct);
+                if (yaml == null) continue;
 
-                var yaml = await response.Content.ReadAsStringAsync(ct);
                 var info = ParseYaml(yaml);
                 if (info?.Description != null || info?.Homepage != null)
                 {

@@ -1,5 +1,4 @@
 using System.IO;
-using System.Net.Http;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -11,9 +10,38 @@ namespace WPIC.Services;
 /// </summary>
 public static class IconService
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     private static string CacheDir => Path.Combine(LogService.DataDirectory, "icons");
+
+    /// <summary>
+    /// Готовая иконка пакета: домашняя страница из манифеста → байты → ImageSource.
+    /// Используется каталогом, списком обновлений и результатами поиска.
+    /// </summary>
+    public static async Task<ImageSource?> LoadForPackageAsync(string packageId, CancellationToken ct = default)
+    {
+        string? homepage = null;
+        try { homepage = (await PackageMetaService.GetAsync(packageId, ct))?.Homepage; }
+        catch { /* метаданные не критичны — попробуем угадать домен по идентификатору */ }
+
+        var bytes = await FetchIconBytesAsync(homepage, ct, packageId);
+        return ToImageSource(bytes);
+    }
+
+    /// <summary>Выполняет задачи с ограничением параллелизма: сеть не любит десятки запросов сразу.</summary>
+    public static async Task ForEachBoundedAsync<T>(
+        IEnumerable<T> items, int parallelism, Func<T, Task> body, CancellationToken ct = default)
+    {
+        using var gate = new SemaphoreSlim(parallelism);
+        var tasks = items.Select(async item =>
+        {
+            await gate.WaitAsync(ct);
+            try { await body(item); }
+            catch (OperationCanceledException) { }
+            finally { gate.Release(); }
+        });
+        await Task.WhenAll(tasks);
+    }
 
     public static async Task<byte[]?> FetchIconBytesAsync(string? homepageUrl, CancellationToken ct = default, string? packageId = null)
     {
@@ -59,10 +87,8 @@ public static class IconService
         {
             try
             {
-                using var response = await Http.GetAsync(url, ct);
-                if (!response.IsSuccessStatusCode) continue;
-                var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-                if (!LooksLikeImage(bytes)) continue;
+                var bytes = await Net.GetBytesAsync(url, Timeout, ct);
+                if (bytes == null || !LooksLikeImage(bytes)) continue;
                 await File.WriteAllBytesAsync(cacheFile, bytes, ct);
                 return bytes;
             }

@@ -11,7 +11,7 @@
     <ApplicationManifest Condition="'$(Configuration)' == 'Debug'">app.debug.manifest</ApplicationManifest>
     <RootNamespace>WPIC</RootNamespace>
     <AssemblyName>WindowsPostInstallClient</AssemblyName>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Product>Windows Post-Install Client</Product>
     <AssemblyTitle>Windows Post-Install Client</AssemblyTitle>
     <Description>Установка приложений, драйверов и твиков после чистой установки Windows</Description>
@@ -31,6 +31,7 @@
     <EmbeddedResource Include="Tools\7za64.exe" LogicalName="WPIC.Tools.7za64.exe"/>
     <EmbeddedResource Include="configs\apps.json" LogicalName="WPIC.configs.apps.json"/>
     <EmbeddedResource Include="configs\tweaks.json" LogicalName="WPIC.configs.tweaks.json"/>
+    <EmbeddedResource Include="configs\bloat.json" LogicalName="WPIC.configs.bloat.json"/>
     <EmbeddedResource Include="Resources\strings.ru.json" LogicalName="WPIC.Resources.strings.ru.json" WithCulture="false"/>
     <EmbeddedResource Include="Resources\strings.en.json" LogicalName="WPIC.Resources.strings.en.json" WithCulture="false"/>
   </ItemGroup>

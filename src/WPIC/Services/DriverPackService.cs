@@ -3,7 +3,6 @@ using System.IO;
 using System.Management;
 using System.Security.Principal;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace WPIC.Services;
@@ -104,34 +103,54 @@ public static class DriverPackService
     }
 
     /// <summary>7-Zip для извлечения драйверов: рядом с приложением, в папке набора
-    /// или извлечённый из встроенной копии (portable-сборка).</summary>
+    /// или извлечённый из встроенной копии (portable-сборка).
+    /// Проверка SHA-256 выполняется один раз за процесс: файл 1,2 МБ не перехешируется на каждый вызов.</summary>
     public static string FindExtractor()
     {
-        var candidates = new[]
+        lock (ExtractorLock)
         {
-            Path.Combine(AppContext.BaseDirectory, "7za64.exe"),
-            Path.Combine(AppContext.BaseDirectory, PackDirName, "7za64.exe")
-        };
-        foreach (var candidate in candidates)
-            if (File.Exists(candidate) && HasValidHash(candidate)) return candidate;
+            if (_extractor != null && File.Exists(_extractor)) return _extractor;
 
-        var dest = Path.Combine(LogService.DataDirectory, "tools", "7za64.exe");
-        if (!File.Exists(dest) || !HasValidHash(dest))
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            using var stream = typeof(DriverPackService).Assembly.GetManifestResourceStream("WPIC.Tools.7za64.exe")
-                               ?? throw new InvalidOperationException(L10n.T("drivers.offline.packInvalid"));
-            using var file = File.Create(dest);
-            stream.CopyTo(file);
+            var candidates = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "7za64.exe"),
+                Path.Combine(AppContext.BaseDirectory, PackDirName, "7za64.exe")
+            };
+            foreach (var candidate in candidates)
+                if (File.Exists(candidate) && HasValidHash(candidate)) return _extractor = candidate;
+
+            var dest = Path.Combine(LogService.DataDirectory, "tools", "7za64.exe");
+            if (!File.Exists(dest) || !HasValidHash(dest))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                using var stream = typeof(DriverPackService).Assembly.GetManifestResourceStream("WPIC.Tools.7za64.exe")
+                                   ?? throw new InvalidOperationException(L10n.T("drivers.offline.packInvalid"));
+                using var file = File.Create(dest);
+                stream.CopyTo(file);
+            }
+            return _extractor = dest;
         }
-        return dest;
     }
+
+    private static readonly object ExtractorLock = new();
+    private static string? _extractor;
 
     private static bool HasValidHash(string path)
     {
-        using var file = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(file))
-            .Equals(SevenZipSha256, StringComparison.Ordinal);
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return Convert.ToHexString(SHA256.HashData(file))
+                .Equals(SevenZipSha256, StringComparison.Ordinal);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     public static async Task<(bool Ok, bool RebootRequired, string Message)> InstallAsync(
@@ -240,39 +259,69 @@ public static class DriverPackService
         return code;
     }
 
-    /// <summary>Запуск внешней утилиты (7za) со сбором вывода.</summary>
-    public static Task<(int Code, string Output)> RunToolAsync(string exe, string[] args, CancellationToken ct = default, Action<string>? line = null) =>
-        RunAsync(exe, args, ct, line);
+    // ---------- откат драйверов ----------
 
-    private static async Task<(int Code, string Output)> RunAsync(string exe, string[] args, CancellationToken ct, Action<string>? line = null)
-    {
-        var psi = new ProcessStartInfo(exe)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var arg in args) psi.ArgumentList.Add(arg);
-        using var process = Process.Start(psi)!;
-        using var registration = ct.Register(() =>
-        {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-        });
-        var output = new StringBuilder();
-        var stdout = ReadLinesAsync(process.StandardOutput, output, line, ct);
-        var stderr = ReadLinesAsync(process.StandardError, output, line, ct);
-        await process.WaitForExitAsync(ct);
-        await Task.WhenAll(stdout, stderr);
-        return (process.ExitCode, output.ToString());
-    }
+    /// <summary>Один сторонний (OEM) драйвер в системе.</summary>
+    public sealed record OemDriver(string PublishedName, string Details);
 
-    private static async Task ReadLinesAsync(StreamReader reader, StringBuilder output, Action<string>? line, CancellationToken ct)
+    private static readonly Regex OemPublished = new(@"^oem\d+\.inf$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Список сторонних драйверов из `pnputil /enum-drivers`. Вывод локализован, поэтому
+    /// блоки делятся по пустым строкам, а имя oemNN.inf ищется регуляркой — оно от языка не зависит.
+    /// </summary>
+    public static async Task<List<OemDriver>> ListOemDriversAsync(CancellationToken ct = default)
     {
-        while (await reader.ReadLineAsync(ct) is { } text)
+        var (code, output) = await RunAsync(
+            Path.Combine(Environment.SystemDirectory, "pnputil.exe"), new[] { "/enum-drivers" }, ct);
+        if (code != 0) return new List<OemDriver>();
+
+        var result = new List<OemDriver>();
+        var block = new List<string>();
+        void Flush()
         {
-            lock (output) output.AppendLine(text);
-            line?.Invoke(text);
+            if (block.Count == 0) return;
+            var published = block.Select(l => OemInf.Match(l)).FirstOrDefault(m => m.Success)?.Value;
+            if (published != null)
+            {
+                var details = string.Join(" · ", block
+                    .Where(l => !OemInf.IsMatch(l))
+                    .Select(l => l.Trim())
+                    .Where(l => l.Length > 0));
+                result.Add(new OemDriver(published, details));
+            }
+            block.Clear();
         }
+
+        foreach (var line in output.Split('\n').Select(l => l.TrimEnd('\r')))
+        {
+            if (string.IsNullOrWhiteSpace(line)) { Flush(); continue; }
+            block.Add(line);
+        }
+        Flush();
+        return result;
     }
+
+    /// <summary>Удаляет сторонний драйвер из хранилища: pnputil /delete-driver oemNN.inf /uninstall /force.</summary>
+    public static async Task<(int Code, string Output)> RemoveOemDriverAsync(string publishedName, CancellationToken ct = default)
+    {
+        // Имя приходит из интерфейса, поэтому проверяем формат перед передачей в pnputil.
+        if (!OemPublished.IsMatch(publishedName))
+            return (-1, L10n.T("drivers.rollback.badName", publishedName));
+
+        return await RunAsync(Path.Combine(Environment.SystemDirectory, "pnputil.exe"),
+            new[] { "/delete-driver", publishedName, "/uninstall", "/force" }, ct);
+    }
+
+    /// <summary>Запуск внешней утилиты (7za, pnputil) со сбором вывода.</summary>
+    public static async Task<(int Code, string Output)> RunToolAsync(
+        string exe, string[] args, CancellationToken ct = default, Action<string>? line = null)
+    {
+        var result = await ProcessRunner.RunAsync(exe, args, ct, line);
+        return (result.ExitCode, result.Output);
+    }
+
+    private static Task<(int Code, string Output)> RunAsync(
+        string exe, string[] args, CancellationToken ct, Action<string>? line = null) =>
+        RunToolAsync(exe, args, ct, line);
 }

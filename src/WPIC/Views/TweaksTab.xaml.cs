@@ -31,6 +31,8 @@ public partial class TweaksTab : UserControl
     private bool _loaded;
     private bool _busy;
     private readonly TweakService _service = new(LogService.DataDirectory);
+    private Task? _catalogTask;
+    private string[]? _pendingTweakSelection;
 
     public TweaksTab()
     {
@@ -41,6 +43,9 @@ public partial class TweaksTab : UserControl
             BuildGroups();
             if (!_busy) await RefreshStatusesAsync();
         });
+        // Каталог читается сразу: профиль можно загрузить, не открывая вкладку,
+        // и тогда сохранение не запишет пустой список твиков.
+        _ = EnsureCatalogAsync();
         Loaded += async (_, _) =>
         {
             if (_loaded) return;
@@ -49,15 +54,15 @@ public partial class TweaksTab : UserControl
         };
     }
 
-    private async Task LoadAsync()
+    private Task EnsureCatalogAsync() => _catalogTask ??= LoadCatalogAsync();
+
+    private async Task LoadCatalogAsync()
     {
         try
         {
             var catalog = await ConfigService.LoadTweaksAsync();
             _items = catalog.Tweaks.Select(t => new TweakVm(t)).ToList();
             foreach (var item in _items) item.PropertyChanged += Item_PropertyChanged;
-            BuildGroups();
-            await RefreshStatusesAsync();
         }
         catch (Exception ex)
         {
@@ -65,40 +70,34 @@ public partial class TweaksTab : UserControl
         }
     }
 
+    private async Task LoadAsync()
+    {
+        await EnsureCatalogAsync();
+        // Интерфейс строится только здесь: загрузка данных могла завершиться в фоновом потоке.
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_pendingTweakSelection != null)
+            {
+                ApplySelectionCore(new HashSet<string>(_pendingTweakSelection, StringComparer.OrdinalIgnoreCase));
+                _pendingTweakSelection = null;
+            }
+            BuildGroups();
+        });
+        await RefreshStatusesAsync();
+    }
+
     private void BuildGroups()
     {
         PanelGroups.Children.Clear();
         _selectAllBoxes.Clear();
         var template = (DataTemplate)Resources["TweakRowTemplate"];
+        var filter = TxtTweakFilter.Text.Trim();
         foreach (var category in CategoryOrder)
         {
-            var group = _items.Where(i => i.Category == category).ToList();
+            var group = _items.Where(i => i.Category == category && MatchesFilter(i, filter)).ToList();
             if (group.Count == 0) continue;
 
             var (geometry, gradient) = CategoryIcons[category];
-            var header = new Grid();
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            title.Children.Add(new System.Windows.Shapes.Path
-            {
-                Width = 18, Height = 18, Stretch = Stretch.Uniform,
-                Data = Geometry.Parse(geometry),
-                StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-                Stroke = (Brush)FindResource(gradient), VerticalAlignment = VerticalAlignment.Center
-            });
-            title.Children.Add(new TextBlock
-            {
-                Text = L10n.T("tweak.cat." + category), FontWeight = FontWeights.SemiBold, FontSize = 14,
-                Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
-            });
-            title.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                Child = CreateBadgeText(group.Count.ToString())
-            });
             var selectAll = new CheckBox
             {
                 Content = L10n.T("tweaks.selectAll"), FontSize = 12,
@@ -110,32 +109,68 @@ public partial class TweaksTab : UserControl
                 var supported = _items.Where(i => i.Category == category && i.IsSupported).ToList();
                 SetCategorySelection(category, supported.Any(i => !i.IsSelected));
             };
-            Grid.SetColumn(title, 0);
-            Grid.SetColumn(selectAll, 1);
-            header.Children.Add(title);
-            header.Children.Add(selectAll);
             _selectAllBoxes[category] = selectAll;
 
             var expander = new Expander
             {
-                Header = header,
+                Header = CategoryHeader.Create(geometry, gradient, L10n.T("tweak.cat." + category),
+                    group.Count.ToString(), selectAll),
                 Content = new ItemsControl { ItemsSource = group, ItemTemplate = template },
                 Margin = new Thickness(0, 0, 0, 10),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
             expander.Expanded += (_, _) => _expanded[category] = true;
             expander.Collapsed += (_, _) => _expanded[category] = false;
-            expander.IsExpanded = _expanded.TryGetValue(category, out var open) && open;
+            // при активном фильтре группы раскрыты, иначе совпадения остались бы скрытыми
+            expander.IsExpanded = filter.Length > 0 ||
+                                  (_expanded.TryGetValue(category, out var open) && open);
             PanelGroups.Children.Add(expander);
         }
         UpdateSelectionUi();
     }
 
-    private TextBlock CreateBadgeText(string text)
+    private static bool MatchesFilter(TweakVm item, string filter) =>
+        filter.Length == 0 ||
+        item.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase) ||
+        item.Description.Contains(filter, StringComparison.CurrentCultureIgnoreCase) ||
+        item.CategoryName.Contains(filter, StringComparison.CurrentCultureIgnoreCase);
+
+    private void TxtTweakFilter_TextChanged(object sender, TextChangedEventArgs e)
     {
-        var block = new TextBlock { Text = text, FontSize = 11 };
-        block.SetResourceReference(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-        return block;
+        TxtTweakFilterHint.Visibility =
+            string.IsNullOrEmpty(TxtTweakFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
+        BuildGroups();
+    }
+
+    // ---------- профиль ----------
+
+    /// <summary>Идентификаторы отмеченных твиков — для сохранения профиля.</summary>
+    public IReadOnlyList<string> SelectedTweakIds =>
+        _items.Where(i => i.IsSelected).Select(i => i.T.Id).ToList();
+
+    /// <summary>Отмечает твики из профиля. До загрузки каталога выбор запоминается.</summary>
+    public async Task ApplyTweakSelectionAsync(IEnumerable<string> tweakIds)
+    {
+        var ids = new HashSet<string>(tweakIds, StringComparer.OrdinalIgnoreCase);
+        await EnsureCatalogAsync();
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_items.Count == 0)
+            {
+                _pendingTweakSelection = ids.ToArray();
+                return;
+            }
+            ApplySelectionCore(ids);
+            BuildGroups();
+        });
+    }
+
+    private void ApplySelectionCore(HashSet<string> ids)
+    {
+        _updatingSelection = true;
+        foreach (var item in _items) item.IsSelected = ids.Contains(item.T.Id);
+        _updatingSelection = false;
+        UpdateSelectionUi();
     }
 
     private void SetCategorySelection(string category, bool selected)
@@ -166,11 +201,13 @@ public partial class TweaksTab : UserControl
     {
         try
         {
-            foreach (var item in _items)
+            // Статусы независимы: считаем параллельно, иначе 65 твиков проверяются по очереди.
+            var statuses = await Task.WhenAll(_items.Select(async item =>
             {
                 var tweak = item.T;
-                item.Status = await Task.Run(() => _service.GetStatus(tweak));
-            }
+                return (Item: item, Status: await Task.Run(() => _service.GetStatus(tweak)));
+            }));
+            foreach (var (item, status) in statuses) item.Status = status;
         }
         catch (Exception ex)
         {
@@ -206,6 +243,9 @@ public partial class TweaksTab : UserControl
                 await Task.Run(() => _service.ApplyAsync(item.T, backupDir, progress));
             }
             LogService.Log(L10n.T("tweaks.log.applyDone", backupDir));
+            // Часть твиков применяется только после выхода из учётной записи —
+            // говорим об этом сразу, иначе изменение выглядит «не сработавшим».
+            ShowSignOutSummary(selected);
         }
         catch (Exception ex)
         {
@@ -218,6 +258,19 @@ public partial class TweaksTab : UserControl
             await RefreshStatusesAsync();
             SetBusy(false);
         }
+    }
+
+    /// <summary>Сводка о твиках, которым нужен выход из учётной записи.</summary>
+    private void ShowSignOutSummary(IReadOnlyCollection<TweakVm> applied)
+    {
+        var pending = applied.Where(i => i.T.SignOutRequired).ToList();
+        if (pending.Count == 0) return;
+
+        const int shown = 5;
+        var names = string.Join("\n", pending.Take(shown).Select(i => "• " + i.Name));
+        if (pending.Count > shown) names += $"\n… (+{pending.Count - shown})";
+        ThemedMessageBox.Show(L10n.T("tweaks.signOut.summary", names), L10n.T("tweaks.title.system"),
+            MessageBoxButton.OK, MessageBoxImage.Information, Window.GetWindow(this));
     }
 
     private async void BtnUndo_Click(object sender, RoutedEventArgs e)

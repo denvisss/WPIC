@@ -22,6 +22,24 @@ public static class AppTile
     public static string Letter(string name) =>
         string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[0].ToString().ToUpperInvariant();
 
+    /// <summary>
+    /// Цвет плитки по идентификатору. Хеш считается сам (FNV-1a): string.GetHashCode()
+    /// рандомизирован на процесс, из-за чего цвет менялся при каждом запуске.
+    /// </summary>
     public static Brush Brush(string id) =>
-        new SolidColorBrush(Palette[(id.GetHashCode() & 0x7FFFFFFF) % Palette.Length]);
+        new SolidColorBrush(Palette[StableHash(id) % Palette.Length]);
+
+    private static int StableHash(string value)
+    {
+        unchecked
+        {
+            var hash = 2166136261u;
+            foreach (var c in value ?? "")
+            {
+                hash ^= c;
+                hash *= 16777619u;
+            }
+            return (int)(hash & 0x7FFFFFFF);
+        }
+    }
 }

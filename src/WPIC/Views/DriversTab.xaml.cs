@@ -396,6 +396,18 @@ public partial class DriversTab : UserControl
         }
     }
 
+    /// <summary>Откат драйвера: удаление стороннего драйвера из хранилища Windows.</summary>
+    private void BtnDriversRollback_Click(object sender, RoutedEventArgs e)
+    {
+        if (!DriverPackService.IsAdmin)
+        {
+            ThemedMessageBox.Show(L10n.T("drivers.backup.notAdmin"), L10n.T("drivers.err.title"),
+                MessageBoxButton.OK, MessageBoxImage.Warning, Window.GetWindow(this));
+            return;
+        }
+        new DriverRollbackWindow { Owner = Window.GetWindow(this) }.ShowDialog();
+    }
+
     private async void BtnDriversRestore_Click(object sender, RoutedEventArgs e)
     {
         if (_backupBusy) return;

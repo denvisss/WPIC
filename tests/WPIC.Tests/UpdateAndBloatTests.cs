@@ -130,7 +130,8 @@ public class BuiltinAppServiceTests
             Pkg("SpotifyAB.SpotifyMusic", "1.0.0.0")
         };
         var matched = BuiltinAppService.MatchCatalog(input);
-        Assert.Equal(2, matched.Count);
+        // Spotify есть в каталоге как предустановленный сторонний софт, поэтому проходит фильтр.
+        Assert.Equal(3, matched.Count);
         var calc = matched.Single(a => a.Name.Equals("Microsoft.WindowsCalculator", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("11.2501.1.0", calc.PackageFullName.Split('_')[1]);
         Assert.Contains(matched, a => a.Name == "Microsoft.BingWeather");
@@ -177,10 +178,11 @@ public class BuiltinAppServiceTests
     [InlineData("Microsoft.WindowsStore", "red")]
     [InlineData("Microsoft.DesktopAppInstaller", "red")]
     [InlineData("Microsoft.SecHealthUI", "red")]
+    [InlineData("Microsoft.HEVCVideoExtension", "red")]
     [InlineData("Microsoft.BingWeather", "green")]
     [InlineData("Microsoft.ZuneVideo", "green")]
     [InlineData("Microsoft.WindowsCalculator", "yellow")]
-    [InlineData("Microsoft.Whiteboard", "green")]
+    [InlineData("Microsoft.Whiteboard", "yellow")]
     [InlineData("MicrosoftWindows.Client.WebExperience", "yellow")]
     [InlineData("Some.UnknownApp", "yellow")]
     public void RiskOf_ClassifiesPackages(string package, string expected)

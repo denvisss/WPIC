@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <None Include="..\..\src\WPIC\Resources\*.json" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- каталог встроенных приложений читается из configs рядом с exe -->
+    <None Include="..\..\src\WPIC\configs\*.json" Link="configs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

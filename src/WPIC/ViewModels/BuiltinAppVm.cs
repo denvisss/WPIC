@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Windows.Media;
+using WPIC.Models;
 using WPIC.Services;
 
 namespace WPIC.ViewModels;
@@ -22,6 +23,37 @@ public class BuiltinAppVm : ObservableObject
     public string Name => App?.DisplayName ?? BuiltinAppService.Prettify(Record!.Name);
     public string Risk => BuiltinAppService.RiskOf(PackageName);
     public bool IsSelectable => IsInstalled ? !App!.NonRemovable : true;
+
+    /// <summary>Запись каталога: уровень, категория и предупреждение об удалении.</summary>
+    public BloatEntry? Entry => BuiltinAppService.EntryOf(PackageName);
+
+    /// <summary>Удаление опасно для системы — выбор заблокирован, пока не разрешено явно.</summary>
+    public bool IsUnsafe => Entry?.IsUnsafe == true;
+
+    /// <summary>Чем опасно удаление этого пакета (пусто, если безопасно).</summary>
+    public string Warning => Entry?.Note ?? "";
+
+    public bool HasWarning => Warning.Length > 0;
+
+    /// <summary>
+    /// Включён ли режим «разрешить опасное». Даже при нём галочка ставится
+    /// только после отдельного подтверждения — см. BuiltinAppsTab.
+    /// </summary>
+    private bool _allowUnsafe;
+    public bool AllowUnsafe
+    {
+        get => _allowUnsafe;
+        set
+        {
+            if (!Set(ref _allowUnsafe, value)) return;
+            Raise(nameof(CanSelect));
+            if (!CanSelect) IsSelected = false;
+        }
+    }
+
+    /// <summary>Можно ли отметить галочку прямо сейчас.</summary>
+    public bool CanSelect => IsSelectable && (!IsUnsafe || _allowUnsafe);
+
     public ImageSource? Icon { get; }
 
     public string DateText
@@ -49,7 +81,22 @@ public class BuiltinAppVm : ObservableObject
     public bool IsSelected
     {
         get => _isSelected;
-        set => Set(ref _isSelected, value && IsSelectable);
+        set => Set(ref _isSelected, value && CanSelect);
+    }
+
+    /// <summary>Категория каталога: news, games, oem… Пусто для записей вне каталога.</summary>
+    public string Category => Entry?.Category ?? "";
+
+    public string CategoryName
+    {
+        get
+        {
+            var category = Category;
+            if (category.Length == 0) return "";
+            var key = "bloat.cat." + category;
+            var text = L10n.T(key);
+            return text == key ? category : text;
+        }
     }
 
     public void RefreshLanguage() => Raise(null);

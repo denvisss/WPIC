@@ -158,26 +158,19 @@ public sealed class DriverPackIndex
 
     private static async Task<List<string>> ReadEntryLinesAsync(string sevenZip, string[] args, string? fallbackFile, CancellationToken ct)
     {
-        var psi = new System.Diagnostics.ProcessStartInfo(sevenZip)
+        var result = await ProcessRunner.RunAsync(
+            sevenZip, args, ct, encoding: System.Text.Encoding.UTF8);
+        if (result.ExitCode == 0 && result.StandardOutput.Length > 0)
+            return result.Lines.Where(l => l.Length > 0).ToList();
+        if (fallbackFile == null) return new List<string>();
+        try
         {
-            RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, CreateNoWindow = true,
-            StandardOutputEncoding = System.Text.Encoding.UTF8
-        };
-        foreach (var argument in args) psi.ArgumentList.Add(argument);
-        using var process = System.Diagnostics.Process.Start(psi)
-                            ?? throw new InvalidOperationException(L10n.T("drivers.err.title"));
-        var read = process.StandardOutput.ReadToEndAsync(ct);
-        var error = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
-        var text = await read;
-        if (process.ExitCode != 0 || text.Length == 0)
-        {
-            await error;
-            if (fallbackFile == null) return new List<string>();
-            try { text = await File.ReadAllTextAsync(fallbackFile, ct); }
-            catch { return new List<string>(); }
+            var text = await File.ReadAllTextAsync(fallbackFile, ct);
+            return text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).ToList();
         }
-        return text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).ToList();
+        catch
+        {
+            return new List<string>();
+        }
     }
 }

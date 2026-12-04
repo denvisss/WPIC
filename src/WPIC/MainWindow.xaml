@@ -15,6 +15,16 @@
         <Border DockPanel.Dock="Top" Padding="14,8"
                 BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1">
             <DockPanel>
+                <Button x:Name="BtnProfile" DockPanel.Dock="Right" MinWidth="0" Margin="0,0,8,0"
+                        VerticalAlignment="Center" Click="BtnProfile_Click"
+                        AutomationProperties.Name="{loc:L10n main.profile}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="18" Height="18" Stretch="Uniform" StrokeThickness="1.6" Stroke="{DynamicResource Grad.Violet}"
+                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M12 3 A4 4 0 1 0 12 11 A4 4 0 1 0 12 3 M4 21 V19 A4 4 0 0 1 8 15 H16 A4 4 0 0 1 20 19 V21"/>
+                        <TextBlock Text="{loc:L10n main.profile}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button DockPanel.Dock="Right" MinWidth="0" VerticalAlignment="Center" Click="BtnSettings_Click">
                     <StackPanel Orientation="Horizontal">
                         <Grid Width="18" Height="18">
@@ -119,7 +129,7 @@
                         <TextBlock Text="{loc:L10n tab.apps}" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas"/>
                     </StackPanel>
                 </TabItem.Header>
-                <views:AppsTab/>
+                <views:AppsTab x:Name="TabApps"/>
             </TabItem>
             <TabItem Style="{DynamicResource MainTabItem}">
                 <TabItem.Header>
@@ -143,7 +153,7 @@
                         <TextBlock Text="{loc:L10n tab.tweaks}" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas"/>
                     </StackPanel>
                 </TabItem.Header>
-                <views:TweaksTab/>
+                <views:TweaksTab x:Name="TabTweaks"/>
             </TabItem>
             <TabItem Style="{DynamicResource MainTabItem}">
                 <TabItem.Header>
@@ -156,6 +166,18 @@
                     </StackPanel>
                 </TabItem.Header>
                 <views:DriversTab x:Name="TabDrivers"/>
+            </TabItem>
+            <TabItem Style="{DynamicResource MainTabItem}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="18" Height="18" Stretch="Uniform" StrokeThickness="1.8"
+                              Stroke="{DynamicResource Grad.Cyan}" StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M12 3 L20 7 V12 C20 17 16 20 12 21 C8 20 4 17 4 12 V7 Z M8.5 12 L11 14.5 L15.5 9.5"/>
+                        <TextBlock Text="{loc:L10n tab.health}" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <views:HealthTab/>
             </TabItem>
         </TabControl>
     </DockPanel>

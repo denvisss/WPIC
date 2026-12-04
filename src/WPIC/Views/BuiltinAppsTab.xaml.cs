@@ -13,11 +13,15 @@ public partial class BuiltinAppsTab : UserControl
     private bool _loaded;
     private bool _busy;
 
+    /// <summary>Значение «все категории» в списке фильтра.</summary>
+    private const string AllCategories = "*";
+
     public BuiltinAppsTab()
     {
         InitializeComponent();
         L10n.Instance.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
+            if (!_loaded) return;
             foreach (var item in _items) item.RefreshLanguage();
             ApplyView();
         });
@@ -25,8 +29,108 @@ public partial class BuiltinAppsTab : UserControl
         {
             if (_loaded) return;
             _loaded = true;
+            BuildControls();
             await LoadAsync();
         };
+    }
+
+    /// <summary>Заполняет фильтр категорий и список пресетов один раз.</summary>
+    private void BuildControls()
+    {
+        var categories = new List<CategoryOption> { new(AllCategories, L10n.T("bloat.cat.all")) };
+        foreach (var entry in BuiltinAppService.Catalog
+                     .Select(BuiltinAppService.EntryOf)
+                     .OfType<Models.BloatEntry>())
+        {
+            if (categories.Any(c => c.Key == entry.Category)) continue;
+            var key = "bloat.cat." + entry.Category;
+            var text = L10n.T(key);
+            categories.Add(new CategoryOption(entry.Category, text == key ? entry.Category : text));
+        }
+
+        CmbCategory.DisplayMemberPath = nameof(CategoryOption.Name);
+        CmbCategory.ItemsSource = categories;
+        CmbCategory.SelectedIndex = 0;
+
+        var presets = new List<PresetOption> { new("", L10n.T("bloat.preset.none")) };
+        foreach (var key in new[] { "news", "xbox", "games", "oem", "thirdparty" })
+        {
+            var text = L10n.T("bloat.preset." + key);
+            presets.Add(new PresetOption(key, text == "bloat.preset." + key ? key : text));
+        }
+        // DisplayMemberPath задаётся до ItemsSource: иначе ComboBox успевает показать ToString().
+        CmbPreset.DisplayMemberPath = nameof(PresetOption.Name);
+        CmbPreset.ItemsSource = presets;
+        CmbPreset.SelectedIndex = 0;
+    }
+
+    private sealed record CategoryOption(string Key, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private sealed record PresetOption(string Key, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private void ChkAllowUnsafe_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        var allow = ChkAllowUnsafe.IsChecked == true;
+        if (allow)
+        {
+            // Включение режима — само по себе осознанное действие, но говорим прямо, что произойдёт.
+            if (ThemedMessageBox.Show(L10n.T("bloat.unsafe.confirm"), L10n.T("bloat.unsafe.title"),
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, Window.GetWindow(this)) != MessageBoxResult.Yes)
+            {
+                ChkAllowUnsafe.IsChecked = false;
+                return;
+            }
+            LogService.Log(L10n.T("bloat.log.unsafeEnabled"));
+        }
+        foreach (var item in _items) item.AllowUnsafe = allow;
+        ApplyView();
+    }
+
+    private async void BtnApplyPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (CmbPreset.SelectedItem is not PresetOption { Key.Length: > 0 } preset)
+        {
+            ThemedMessageBox.Show(L10n.T("bloat.preset.choose"), L10n.T("bloat.title"),
+                MessageBoxButton.OK, MessageBoxImage.Information, Window.GetWindow(this));
+            return;
+        }
+
+        var ids = new HashSet<string>(BuiltinAppService.PresetIds(preset.Key), StringComparer.OrdinalIgnoreCase);
+        var affected = _items.Where(i => i.IsInstalled && ids.Contains(i.PackageName)).ToList();
+        var selectable = affected.Where(i => i.CanSelect).ToList();
+
+        if (affected.Count == 0)
+        {
+            ThemedMessageBox.Show(L10n.T("bloat.preset.empty", preset.Name), L10n.T("bloat.title"),
+                MessageBoxButton.OK, MessageBoxImage.Information, Window.GetWindow(this));
+            return;
+        }
+
+        // Отмечаем только то, что разрешено; опасное перечисляем отдельно.
+        foreach (var item in _items) item.IsSelected = false;
+        foreach (var item in selectable) item.IsSelected = true;
+
+        var blocked = affected.Where(i => !i.CanSelect).Select(i => "• " + i.Name).ToList();
+        var text = L10n.T("bloat.preset.selected", preset.Name, selectable.Count);
+        if (blocked.Count > 0)
+            text += "\n\n" + L10n.T("bloat.preset.blocked", blocked.Count) + "\n" + string.Join("\n", blocked.Take(8));
+        LogService.Log(L10n.T("bloat.log.preset", preset.Key, selectable.Count));
+        ThemedMessageBox.Show(text, L10n.T("bloat.title"), MessageBoxButton.OK, MessageBoxImage.Information,
+            Window.GetWindow(this));
+        await Task.CompletedTask;
+    }
+
+    private void CmbCategory_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loaded) ApplyView();
     }
 
     private async Task LoadAsync()
@@ -42,6 +146,13 @@ public partial class BuiltinAppsTab : UserControl
             _items = apps.Select(a => new BuiltinAppVm(a))
                 .Concat(removed.Select(r => new BuiltinAppVm(r)))
                 .ToList();
+            var allowUnsafe = ChkAllowUnsafe.IsChecked == true;
+            foreach (var item in _items) item.AllowUnsafe = allowUnsafe;
+
+            // Приложения вне каталога показываем как «небезопасные»: мы не знаем, что это.
+            foreach (var unknown in _items.Where(i => i.Entry == null))
+                LogService.Log(L10n.T("bloat.log.uncatalogued", unknown.PackageName));
+
             ApplyView();
             LogService.Log(L10n.T("bloat.log.loaded", apps.Count, removed.Count));
         }
@@ -61,12 +172,16 @@ public partial class BuiltinAppsTab : UserControl
     {
         var view = (ListCollectionView)CollectionViewSource.GetDefaultView(_items);
         var search = TxtSearch.Text.Trim();
+        var category = (CmbCategory.SelectedItem as CategoryOption)?.Key ?? AllCategories;
         view.Filter = o =>
         {
-            if (search.Length == 0) return true;
             var vm = (BuiltinAppVm)o;
-            return vm.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
-                   || vm.PackageName.Contains(search, StringComparison.OrdinalIgnoreCase);
+            if (category != AllCategories && vm.Category != category) return false;
+            if (search.Length == 0) return true;
+            return vm.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+                   vm.PackageName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                   vm.CategoryName.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+                   vm.Warning.Contains(search, StringComparison.CurrentCultureIgnoreCase);
         };
         view.GroupDescriptions.Clear();
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(BuiltinAppVm.Group)));
@@ -82,7 +197,7 @@ public partial class BuiltinAppsTab : UserControl
     private async void BtnRemove_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var selected = _items.Where(i => i.IsSelected && i.IsInstalled && i.IsSelectable).ToList();
+        var selected = _items.Where(i => i.IsSelected && i.IsInstalled && i.CanSelect).ToList();
         if (selected.Count == 0)
         {
             ThemedMessageBox.Show(L10n.T("bloat.err.noneRemove"), L10n.T("bloat.title"),
@@ -94,6 +209,14 @@ public partial class BuiltinAppsTab : UserControl
             L10n.T("bloat.title.remove"), MessageBoxButton.YesNo, MessageBoxImage.Warning, Window.GetWindow(this),
             L10n.T("bloat.provisioned.option"), out var removeProvisioned);
         if (confirm != MessageBoxResult.Yes) return;
+
+        // Опасные пакеты перечисляем ещё раз прямо перед удалением.
+        var unsafePicked = selected.Where(i => i.IsUnsafe).Select(i => "• " + i.Name).ToList();
+        if (unsafePicked.Count > 0 &&
+            ThemedMessageBox.Show(L10n.T("bloat.unsafe.finalConfirm",
+                    unsafePicked.Count, string.Join("\n", unsafePicked.Take(10))),
+                L10n.T("bloat.unsafe.title"), MessageBoxButton.YesNo, MessageBoxImage.Stop, Window.GetWindow(this))
+            != MessageBoxResult.Yes) return;
 
         SetBusy(true);
         try

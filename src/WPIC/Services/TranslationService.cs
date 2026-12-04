@@ -1,5 +1,4 @@
 using System.IO;
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +12,7 @@ namespace WPIC.Services;
 /// </summary>
 public static class TranslationService
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
 
     private static string CacheDir => Path.Combine(LogService.DataDirectory, "translations");
 
@@ -39,10 +38,9 @@ public static class TranslationService
         {
             var url = "https://translate.googleapis.com/translate_a/single?client=gtx" +
                       $"&sl={Uri.EscapeDataString(from)}&tl={Uri.EscapeDataString(to)}&dt=t&q={Uri.EscapeDataString(text)}";
-            using var response = await Http.GetAsync(url, ct);
-            if (!response.IsSuccessStatusCode) return text;
+            var json = await Net.GetStringAsync(url, Timeout, ct);
+            if (json == null) return text;
 
-            var json = await response.Content.ReadAsStringAsync(ct);
             var translated = ParseResponse(json);
             if (string.IsNullOrWhiteSpace(translated)) return text;
 

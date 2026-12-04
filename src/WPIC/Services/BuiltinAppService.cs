@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using WPIC.Models;
 
 namespace WPIC.Services;
 
@@ -43,81 +44,61 @@ public static class BuiltinAppService
 {
     private static string RemovedFile => Path.Combine(LogService.DataDirectory, "bloat-removed.json");
 
-    /// <summary>Встроенные UWP-приложения Windows 10/11 (точные имена пакетов Get-AppxPackage).</summary>
-    public static readonly IReadOnlyCollection<string> Catalog = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    /// <summary>
+    /// Курируемый каталог встроенных приложений из configs/bloat.json.
+    /// safe — удаляется безопасно, optional — решение осознанное,
+    /// unsafe — ломает систему, удаление заблокировано до явного разрешения.
+    /// </summary>
+    private static readonly Lazy<BloatCatalog> Bloat = new(LoadBloatCatalog);
+
+    private static BloatCatalog LoadBloatCatalog()
     {
-        // необязательные приложения
-        "Microsoft.549981C3F5F10",
-        "Microsoft.Windows.Cortana",
-        "Microsoft.BingNews",
-        "Microsoft.BingWeather",
-        "Microsoft.BingSearch",
-        "Microsoft.GetHelp",
-        "Microsoft.Getstarted",
-        "Microsoft.MicrosoftOfficeHub",
-        "Microsoft.MicrosoftSolitaireCollection",
-        "Microsoft.MixedReality.Portal",
-        "Microsoft.MixedReality.OpenXR",
-        "Microsoft.Office.OneNote",
-        "Microsoft.People",
-        "Microsoft.SkypeApp",
-        "Microsoft.WindowsFeedbackHub",
-        "Microsoft.WindowsMaps",
-        "Microsoft.Wallet",
-        "Microsoft.Xbox.TCUI",
-        "Microsoft.XboxApp",
-        "Microsoft.XboxGameOverlay",
-        "Microsoft.XboxGamingOverlay",
-        "Microsoft.XboxIdentityProvider",
-        "Microsoft.XboxSpeechToTextOverlay",
-        "Microsoft.YourPhone",
-        "Microsoft.ZuneMusic",
-        "Microsoft.ZuneVideo",
-        "Microsoft.3DBuilder",
-        "Microsoft.Print3D",
-        "Microsoft.MSPaint",
-        "Microsoft.Todos",
-        "Microsoft.PowerAutomateDesktop",
-        "Microsoft.Clipchamp",
-        "Microsoft.OutlookForWindows",
-        "Microsoft.Windows.DevHome",
-        "MicrosoftCorporationII.QuickAssist",
-        "MicrosoftCorporationII.MicrosoftFamily",
-        "Microsoft.LinkedIn",
-        "Microsoft.Windows.ParentalControls",
-        "microsoft.windowscommunicationsapps",
-        "Microsoft.Whiteboard",
-        "Microsoft.MicrosoftJournal",
-        // полезные инструменты — удаление не ломает систему, но лишает привычных функций
-        "Microsoft.WindowsCalculator",
-        "Microsoft.WindowsCamera",
-        "Microsoft.WindowsAlarms",
-        "Microsoft.WindowsSoundRecorder",
-        "Microsoft.Windows.Photos",
-        "Microsoft.WindowsNotepad",
-        "Microsoft.WindowsTerminal",
-        "Microsoft.Paint",
-        "Microsoft.ScreenSketch",
-        "Microsoft.MicrosoftStickyNotes",
-        "Microsoft.GamingApp",
-        "MicrosoftWindows.Client.WebExperience",
-        "Microsoft.HEIFImageExtension",
-        "Microsoft.HEVCVideoExtension",
-        "Microsoft.VP9VideoExtensions",
-        "Microsoft.WebpImageExtension",
-        "Microsoft.RawImageExtension",
-        "Microsoft.WebMediaExtensions",
-        // критичные компоненты — удаление рискованно
-        "Microsoft.WindowsStore",
-        "Microsoft.StorePurchaseApp",
-        "Microsoft.DesktopAppInstaller",
-        "Microsoft.SecHealthUI",
-        "Microsoft.Windows.SecHealthUI",
-        "Microsoft.MicrosoftEdge",
-        "Microsoft.MicrosoftEdge.Stable"
+        try
+        {
+            return ConfigService.LoadBloat();
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(L10n.T("bloat.log.catalogError", ex.Message));
+            return new BloatCatalog();
+        }
+    }
+
+    private static readonly Dictionary<string, BloatEntry> Entries = BuildEntries();
+
+    private static Dictionary<string, BloatEntry> BuildEntries()
+    {
+        var map = new Dictionary<string, BloatEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Bloat.Value.Apps)
+            if (entry.Id.Length > 0) map[entry.Id] = entry;
+        return map;
+    }
+
+    public static IReadOnlyCollection<string> Catalog => Entries.Keys.ToList();
+
+    public static IReadOnlyList<BloatPreset> Presets => Bloat.Value.Presets;
+
+    /// <summary>Запись каталога для пакета; null — пакета в каталоге нет.</summary>
+    public static BloatEntry? EntryOf(string packageName) =>
+        Entries.TryGetValue(packageName, out var entry) ? entry : null;
+
+    public static bool InCatalog(string packageName) => Entries.ContainsKey(packageName);
+
+    /// <summary>Удаление этого пакета опасно для системы.</summary>
+    public static bool IsUnsafe(string packageName) => EntryOf(packageName)?.IsUnsafe == true;
+
+    /// <summary>Насколько безопасно удалять приложение: green | yellow | red.</summary>
+    public static string RiskOf(string packageName) => EntryOf(packageName)?.Tier switch
+    {
+        BloatTier.Safe => "green",
+        BloatTier.Unsafe => "red",
+        _ => "yellow"
     };
 
-    public static bool InCatalog(string packageName) => Catalog.Contains(packageName);
+    /// <summary>Идентификаторы пресета; пусто, если пресета нет.</summary>
+    public static IReadOnlyList<string> PresetIds(string key) =>
+        Presets.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase))?.Ids
+        ?? (IReadOnlyList<string>)Array.Empty<string>();
 
     /// <summary>Оставляет только приложения из каталога; из нескольких версий берёт новейшую.</summary>
     public static List<BuiltinApp> MatchCatalog(List<BuiltinApp> packages) =>
@@ -302,111 +283,6 @@ public static class BuiltinAppService
         ["Microsoft.RawImageExtension"] = "Raw Image Extension",
         ["Microsoft.WebMediaExtensions"] = "Web Media Extensions"
     };
-
-    /// <summary>Насколько безопасно удалять приложение: green | yellow | red.</summary>
-    public static string RiskOf(string packageName)
-    {
-        if (Red.Contains(packageName)) return "red";
-        if (Green.Contains(packageName)) return "green";
-        return "yellow";
-    }
-
-    // Удаление ломает магазин, обновления приложений, безопасность или зависимости других программ.
-    private static readonly HashSet<string> Red = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Microsoft.WindowsStore",
-        "Microsoft.StorePurchaseApp",
-        "Microsoft.DesktopAppInstaller",
-        "Microsoft.SecHealthUI",
-        "Microsoft.Windows.SecHealthUI",
-        "Microsoft.MicrosoftEdge",
-        "Microsoft.MicrosoftEdge.Stable",
-        "Microsoft.AAD.BrokerPlugin",
-        "Microsoft.AccountsControl",
-        "Microsoft.LockApp",
-        "Microsoft.Win32WebViewHost",
-        "Microsoft.Windows.CallingShellApp",
-        "Microsoft.Windows.OOBENetworkConnectionFlow",
-        "Microsoft.Windows.OOBENetworkCaptivePortal",
-        "Microsoft.Windows.StartMenuExperienceHost",
-        "Microsoft.Windows.ShellExperienceHost",
-        "Microsoft.Windows.Search",
-        "Microsoft.WindowsAppRuntime.1.0",
-        "Microsoft.WindowsAppRuntime.1.1",
-        "Microsoft.WindowsAppRuntime.1.2",
-        "Microsoft.WindowsAppRuntime.1.3",
-        "Microsoft.WindowsAppRuntime.1.4",
-        "Microsoft.WindowsAppRuntime.1.5",
-        "Microsoft.WindowsAppRuntime.1.6",
-        "Microsoft.Services.Store.Engagement",
-        // системные компоненты с GUID-именами пакетов
-        "1527c705-839a-4832-9118-54d4bd6a0c89",
-        "E2A4F912-2574-4A75-9BB0-0D023378592B",
-        "c5e2524a-ea46-4f67-841f-6a9465d9d515",
-        "F46D4000-FD22-4DB4-AC8E-4E1DDDE828FE"
-    };
-
-    // Необязательные приложения: удаление не затрагивает систему.
-    private static readonly HashSet<string> Green = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Microsoft.549981C3F5F10",
-        "Microsoft.Windows.Cortana",
-        "microsoft.windowscommunicationsapps",
-        "Microsoft.Whiteboard",
-        "Microsoft.MicrosoftJournal",
-        "MicrosoftCorporationII.MicrosoftFamily",
-        "Microsoft.BingNews",
-        "Microsoft.BingWeather",
-        "Microsoft.BingSearch",
-        "Microsoft.GetHelp",
-        "Microsoft.Getstarted",
-        "Microsoft.MicrosoftOfficeHub",
-        "Microsoft.MicrosoftSolitaireCollection",
-        "Microsoft.MixedReality.Portal",
-        "Microsoft.Office.OneNote",
-        "Microsoft.People",
-        "Microsoft.SkypeApp",
-        "Microsoft.WindowsFeedbackHub",
-        "Microsoft.WindowsMaps",
-        "Microsoft.Wallet",
-        "Microsoft.Xbox.TCUI",
-        "Microsoft.XboxApp",
-        "Microsoft.XboxGameOverlay",
-        "Microsoft.XboxGamingOverlay",
-        "Microsoft.XboxIdentityProvider",
-        "Microsoft.XboxSpeechToTextOverlay",
-        "Microsoft.YourPhone",
-        "Microsoft.ZuneMusic",
-        "Microsoft.ZuneVideo",
-        "Microsoft.3DBuilder",
-        "Microsoft.Print3D",
-        "Microsoft.MSPaint",
-        "Microsoft.Todos",
-        "Microsoft.PowerAutomateDesktop",
-        "Microsoft.Clipchamp",
-        "Microsoft.OutlookForWindows",
-        "Microsoft.Windows.DevHome",
-        "MicrosoftCorporationII.QuickAssist",
-        "Microsoft.LinkedIn",
-        "Microsoft.Windows.ParentalControls",
-        "Microsoft.MixedReality.OpenXR",
-        "SpotifyAB.SpotifyMusic",
-        "Disney.37853FC22B2CE",
-        "Facebook.Facebook",
-        "Facebook.Instagram",
-        "BytedancePte.Ltd.TikTok",
-        "Amazon.com.Amazon",
-        "AdobeSystemsIncorporated.AdobePhotoshopExpress",
-        "Flipboard.Flipboard",
-        "PandoraMediaInc.29680B314EFC2",
-        "HuluLLC.HuluPlus",
-        "Netflix.Netflix",
-        "king.com.CandyCrushSaga",
-        "king.com.CandyCrushSodaSaga",
-        "king.com.BubbleWitch3Saga",
-        "DolbyLaboratories.DolbyAccess"
-    };
-
     public static List<RemovedAppRecord> LoadRemoved()
     {
         try
@@ -525,26 +401,15 @@ public static class BuiltinAppService
     private static async Task<string> RunPowerShellAsync(string script, CancellationToken ct)
     {
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded }) psi.ArgumentList.Add(arg);
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException(L10n.T("bloat.err.psStart"));
-        using var registration = ct.Register(() =>
-        {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-        });
-        var stdout = await process.StandardOutput.ReadToEndAsync(ct);
-        var stderr = await process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(stderr.Trim().Length > 0 ? stderr.Trim() : $"PowerShell exit code {process.ExitCode}");
-        return stdout;
+        var result = await ProcessRunner.RunAsync(
+            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded },
+            ct,
+            encoding: Encoding.UTF8);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(result.ErrorOutput.Trim().Length > 0
+                ? result.ErrorOutput.Trim()
+                : L10n.T("bloat.err.psExit", result.ExitCode));
+        return result.StandardOutput;
     }
 }

@@ -13,6 +13,11 @@ public static class ConfigService
 
     public static async Task<TweakCatalog> LoadTweaksAsync() => await LoadAsync<TweakCatalog>("tweaks.json");
 
+    public static async Task<BloatCatalog> LoadBloatAsync() => await LoadAsync<BloatCatalog>("bloat.json");
+
+    /// <summary>Синхронная версия для мест, где ждать нельзя (ленивая инициализация каталога).</summary>
+    public static BloatCatalog LoadBloat() => Load<BloatCatalog>("bloat.json");
+
     private static async Task<T> LoadAsync<T>(string fileName) where T : new()
     {
         var path = Path.Combine(ConfigDirectory, fileName);
@@ -33,6 +38,28 @@ public static class ConfigService
         {
             LogService.Log(L10n.T("config.log.notFound", path));
         }
+        return LoadEmbedded<T>(fileName);
+    }
+
+    private static T Load<T>(string fileName) where T : new()
+    {
+        var path = Path.Combine(ConfigDirectory, fileName);
+        if (File.Exists(path))
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json.Options) ?? new T();
+            }
+            catch (Exception ex)
+            {
+                LogService.Log(L10n.T("config.log.parseError", path, ex.Message));
+            }
+        }
+        return LoadEmbedded<T>(fileName);
+    }
+
+    private static T LoadEmbedded<T>(string fileName) where T : new()
+    {
         var embedded = ReadEmbedded("WPIC.configs." + fileName);
         if (embedded == null) return new T();
         LogService.Log(L10n.T("config.log.embedded", fileName));

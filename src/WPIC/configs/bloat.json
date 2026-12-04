@@ -1,0 +1,274 @@
+{
+  // Курируемый список встроенных UWP-приложений.
+  // tier: safe    — удаление не затрагивает систему, выбрано по умолчанию;
+  //       optional — удалять можно, но решение осознанное;
+  //       unsafe   — удаление ломает систему или компоненты; заблокировано до явного разрешения.
+  // category: news | games | comms | productivity | media | xbox | ai | tools | oem | system
+  // Сверено с Win11Debloat (Config/Apps.json). В комментариях — чем опасно удаление.
+  "apps": [
+    // ---------- safe: новости, погода, финансы ----------
+    { "id": "Microsoft.BingNews", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingWeather", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingFinance", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingSports", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingTravel", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingFoodAndDrink", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingHealthAndFitness", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingTranslator", "tier": "safe", "category": "news" },
+    { "id": "Microsoft.BingSearch", "tier": "optional", "category": "news" },
+
+    // ---------- safe: игры и развлечения ----------
+    { "id": "Microsoft.MicrosoftSolitaireCollection", "tier": "safe", "category": "games" },
+    { "id": "Microsoft.MicrosoftMahjong", "tier": "safe", "category": "games" },
+    { "id": "Microsoft.3DBuilder", "tier": "safe", "category": "games" },
+    { "id": "Microsoft.Microsoft3DViewer", "tier": "safe", "category": "games" },
+    { "id": "Microsoft.Print3D", "tier": "safe", "category": "games" },
+
+    // ---------- safe: связь ----------
+    { "id": "Microsoft.SkypeApp", "tier": "safe", "category": "comms" },
+    { "id": "Microsoft.Messaging", "tier": "safe", "category": "comms" },
+    { "id": "MicrosoftTeams", "tier": "safe", "category": "comms" },
+    { "id": "MSTeams", "tier": "safe", "category": "comms" },
+    { "id": "microsoft.windowscommunicationsapps", "tier": "safe", "category": "comms" },
+    { "id": "Microsoft.People", "tier": "safe", "category": "comms" },
+
+    // ---------- safe: продуктивность ----------
+    { "id": "Microsoft.MicrosoftOfficeHub", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.Office.OneNote", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.Office.Sway", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.Todos", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.MicrosoftJournal", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.MicrosoftStickyNotes", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.MicrosoftPowerBIForWindows", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.PowerAutomateDesktop", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.OneConnect", "tier": "safe", "category": "productivity" },
+    { "id": "Microsoft.NetworkSpeedTest", "tier": "safe", "category": "tools" },
+    { "id": "Clipchamp.Clipchamp", "tier": "safe", "category": "media" },
+    { "id": "Microsoft.Getstarted", "tier": "safe", "category": "tools" },
+    { "id": "Microsoft.WindowsFeedbackHub", "tier": "safe", "category": "tools" },
+    { "id": "Microsoft.WindowsMaps", "tier": "safe", "category": "tools" },
+    { "id": "Microsoft.WindowsAlarms", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.WindowsSoundRecorder", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.OutlookForWindows", "tier": "optional", "category": "productivity" },
+    { "id": "Microsoft.M365Companions", "tier": "optional", "category": "productivity" },
+    { "id": "MicrosoftCorporationII.Windows365", "tier": "optional", "category": "productivity" },
+    { "id": "Microsoft.LinkedIn", "tier": "safe", "category": "productivity" },
+    { "id": "LinkedInforWindows", "tier": "safe", "category": "productivity" },
+
+    // ---------- safe: Xbox (приложение и оверлеи, не сервисы) ----------
+    { "id": "Microsoft.XboxApp", "tier": "safe", "category": "xbox" },
+    { "id": "Microsoft.GamingApp", "tier": "optional", "category": "xbox" },
+    { "id": "Microsoft.XboxGameOverlay", "tier": "optional", "category": "xbox" },
+    { "id": "Microsoft.XboxGamingOverlay", "tier": "optional", "category": "xbox" },
+
+    // ---------- safe: медиа ----------
+    { "id": "Microsoft.ZuneVideo", "tier": "safe", "category": "media" },
+    { "id": "Microsoft.ZuneMusic", "tier": "optional", "category": "media" },
+    { "id": "Microsoft.Whiteboard", "tier": "optional", "category": "productivity" },
+    { "id": "Microsoft.MixedReality.Portal", "tier": "safe", "category": "media" },
+    { "id": "Microsoft.MixedReality.OpenXR", "tier": "safe", "category": "media" },
+
+    // ---------- safe: прочее ----------
+    { "id": "Microsoft.549981C3F5F10", "tier": "safe", "category": "tools", "note": "Cortana" },
+    { "id": "Microsoft.Windows.Cortana", "tier": "safe", "category": "tools", "note": "Cortana (Windows 10)" },
+    { "id": "Microsoft.Windows.DevHome", "tier": "safe", "category": "tools" },
+    { "id": "MicrosoftCorporationII.QuickAssist", "tier": "safe", "category": "tools" },
+    { "id": "MicrosoftCorporationII.MicrosoftFamily", "tier": "safe", "category": "tools" },
+    { "id": "Microsoft.YourPhone", "tier": "optional", "category": "tools" },
+    { "id": "MicrosoftWindows.CrossDevice", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.StartExperiencesApp", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.SurfaceHub", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.RemoteDesktop", "tier": "optional", "category": "tools" },
+
+    // ---------- optional: полезные, но необязательные приложения Windows ----------
+    { "id": "Microsoft.WindowsCalculator", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.WindowsCamera", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.Windows.Photos", "tier": "optional", "category": "media" },
+    { "id": "Microsoft.WindowsNotepad", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.Paint", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.MSPaint", "tier": "optional", "category": "tools", "note": "Paint (классический)" },
+    { "id": "Microsoft.ScreenSketch", "tier": "optional", "category": "tools" },
+    { "id": "MicrosoftWindows.Client.WebExperience", "tier": "optional", "category": "tools", "note": "Виджеты" },
+    { "id": "Microsoft.WidgetsPlatformRuntime", "tier": "optional", "category": "tools" },
+    { "id": "Microsoft.OneDrive", "tier": "optional", "category": "tools" },
+
+    // ---------- optional: ИИ-компоненты ----------
+    { "id": "Microsoft.Windows.AIHub", "tier": "optional", "category": "ai" },
+    { "id": "Microsoft.Copilot", "tier": "optional", "category": "ai" },
+    { "id": "Microsoft.PCManager", "tier": "optional", "category": "ai" },
+    { "id": "Microsoft.MicrosoftPCManager", "tier": "optional", "category": "ai" },
+
+    // ---------- unsafe: удаление ломает систему или нужные компоненты ----------
+    { "id": "Microsoft.WindowsStore", "tier": "unsafe", "category": "system", "note": "Магазин: без него не ставятся и не обновляются приложения" },
+    { "id": "Microsoft.StorePurchaseApp", "tier": "unsafe", "category": "system", "note": "Покупки в Магазине" },
+    { "id": "Microsoft.DesktopAppInstaller", "tier": "unsafe", "category": "system", "note": "Содержит winget — установка приложений перестанет работать" },
+    { "id": "Microsoft.SecHealthUI", "tier": "unsafe", "category": "system", "note": "Интерфейс Безопасности Windows" },
+    { "id": "Microsoft.Windows.SecHealthUI", "tier": "unsafe", "category": "system", "note": "Интерфейс Безопасности Windows" },
+    { "id": "Microsoft.MicrosoftEdge", "tier": "unsafe", "category": "system", "note": "Браузер Edge: часть системы и веб-просмотра" },
+    { "id": "Microsoft.MicrosoftEdge.Stable", "tier": "unsafe", "category": "system", "note": "Браузер Edge: часть системы и веб-просмотра" },
+    { "id": "Microsoft.Windows.Search", "tier": "unsafe", "category": "system", "note": "Поиск в меню Пуск" },
+    { "id": "Microsoft.Windows.StartMenuExperienceHost", "tier": "unsafe", "category": "system", "note": "Меню Пуск перестанет открываться" },
+    { "id": "Microsoft.Windows.ShellExperienceHost", "tier": "unsafe", "category": "system", "note": "Оболочка Windows" },
+    { "id": "Microsoft.WindowsTerminal", "tier": "unsafe", "category": "system", "note": "Терминал: консоль по умолчанию в Windows 11" },
+    { "id": "Microsoft.GetHelp", "tier": "unsafe", "category": "system", "note": "В Win11 связан со справкой и поддержкой" },
+    { "id": "Microsoft.Xbox.TCUI", "tier": "unsafe", "category": "system", "note": "Ломает вход и часть функций Xbox и игр" },
+    { "id": "Microsoft.XboxIdentityProvider", "tier": "unsafe", "category": "system", "note": "Ломает вход в Xbox и игры Microsoft" },
+    { "id": "Microsoft.XboxSpeechToTextOverlay", "tier": "unsafe", "category": "system", "note": "Голосовой ввод в играх" },
+    { "id": "Microsoft.Services.Store.Engagement", "tier": "unsafe", "category": "system", "note": "Уведомления Магазина" },
+    { "id": "Microsoft.HEIFImageExtension", "tier": "unsafe", "category": "media", "note": "Фото HEIF/HEIC (iPhone) перестанут открываться" },
+    { "id": "Microsoft.HEVCVideoExtension", "tier": "unsafe", "category": "media", "note": "Видео HEVC/H.265 перестанет воспроизводиться" },
+    { "id": "Microsoft.VP9VideoExtensions", "tier": "unsafe", "category": "media", "note": "Видео VP9 (YouTube, WebM) в приложениях" },
+    { "id": "Microsoft.WebpImageExtension", "tier": "unsafe", "category": "media", "note": "Изображения WebP" },
+    { "id": "Microsoft.RawImageExtension", "tier": "unsafe", "category": "media", "note": "Превью RAW-фотографий" },
+    { "id": "Microsoft.WebMediaExtensions", "tier": "unsafe", "category": "media", "note": "Воспроизведение медиа в приложениях" },
+
+    // ---------- OEM: предустановленный сторонний софт ----------
+    { "id": "SpotifyAB.SpotifyMusic", "tier": "safe", "category": "oem" },
+    { "id": "4DF9E0F8.Netflix", "tier": "safe", "category": "oem" },
+    { "id": "Disney.37853FC22B2CE", "tier": "safe", "category": "oem" },
+    { "id": "Amazon.com.Amazon", "tier": "safe", "category": "oem" },
+    { "id": "AmazonVideo.PrimeVideo", "tier": "safe", "category": "oem" },
+    { "id": "Facebook.Facebook", "tier": "safe", "category": "oem" },
+    { "id": "Facebook.Instagram", "tier": "safe", "category": "oem" },
+    { "id": "BytedancePte.Ltd.TikTok", "tier": "safe", "category": "oem" },
+    { "id": "king.com.CandyCrushSaga", "tier": "safe", "category": "oem" },
+    { "id": "king.com.CandyCrushSodaSaga", "tier": "safe", "category": "oem" },
+    { "id": "king.com.BubbleWitch3Saga", "tier": "safe", "category": "oem" },
+    { "id": "Flipboard.Flipboard", "tier": "safe", "category": "oem" },
+    { "id": "PandoraMediaInc.29680B314EFC2", "tier": "safe", "category": "oem" },
+    { "id": "HULULLC.HULUPLUS", "tier": "safe", "category": "oem" },
+    { "id": "AdobeSystemsIncorporated.AdobePhotoshopExpress", "tier": "safe", "category": "oem" },
+    { "id": "Duolingo-LearnLanguagesforFree", "tier": "safe", "category": "oem" },
+    { "id": "iHeartRadio", "tier": "safe", "category": "oem" },
+    { "id": "TuneInRadio", "tier": "safe", "category": "oem" },
+    { "id": "WinZipUniversal", "tier": "safe", "category": "oem" },
+    { "id": "DrawboardPDF", "tier": "safe", "category": "oem" },
+    { "id": "PhototasticCollage", "tier": "safe", "category": "oem" },
+    { "id": "PicsArt-PhotoStudio", "tier": "safe", "category": "oem" },
+    { "id": "AutodeskSketchBook", "tier": "safe", "category": "oem" },
+    { "id": "SlingTV", "tier": "safe", "category": "oem" },
+    { "id": "OneCalendar", "tier": "safe", "category": "oem" },
+    { "id": "NYTCrossword", "tier": "safe", "category": "oem" },
+    { "id": "ACGMediaPlayer", "tier": "safe", "category": "oem" },
+    { "id": "CyberLinkMediaSuiteEssentials", "tier": "safe", "category": "oem" },
+    { "id": "PolarrPhotoEditorAcademicEdition", "tier": "safe", "category": "oem" },
+    { "id": "Sidia.LiveWallpaper", "tier": "safe", "category": "oem" },
+    { "id": "Asphalt8Airborne", "tier": "safe", "category": "oem" },
+    { "id": "CaesarsSlotsFreeCasino", "tier": "safe", "category": "oem" },
+    { "id": "COOKINGFEVER", "tier": "safe", "category": "oem" },
+    { "id": "DisneyMagicKingdoms", "tier": "safe", "category": "oem" },
+    { "id": "FarmVille2CountryEscape", "tier": "safe", "category": "oem" },
+    { "id": "HiddenCity", "tier": "safe", "category": "oem" },
+    { "id": "MarchofEmpires", "tier": "safe", "category": "oem" },
+    { "id": "flaregamesGmbH.RoyalRevolt", "tier": "safe", "category": "oem" },
+    { "id": "ActiproSoftwareLLC", "tier": "safe", "category": "oem" },
+
+    // ---------- OEM: утилиты производителей ноутбуков ----------
+    { "id": "AD2F1837.OMENCommandCenter", "tier": "optional", "category": "oem", "note": "HP: управление подсветкой и режимами" },
+    { "id": "AD2F1837.HPAIExperienceCenter", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.HPConnectedMusic", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPConnectedPhotopoweredbySnapfish", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPDesktopSupportUtilities", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPEasyClean", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPFileViewer", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPJumpStarts", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPPCHardwareDiagnosticsWindows", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.HPPowerManager", "tier": "optional", "category": "oem", "note": "HP: управление питанием" },
+    { "id": "AD2F1837.HPPrinterControl", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.HPPrivacySettings", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.HPQuickDrop", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPQuickTouch", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPRegistration", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPSupportAssistant", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.HPSureShieldAI", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPSystemInformation", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.HPWelcome", "tier": "safe", "category": "oem" },
+    { "id": "AD2F1837.HPWorkWell", "tier": "optional", "category": "oem" },
+    { "id": "AD2F1837.myHP", "tier": "optional", "category": "oem" },
+    { "id": "DellInc.DellSupportAssistforPCs", "tier": "optional", "category": "oem", "note": "Dell: диагностика и обновления" },
+    { "id": "DellInc.DellDigitalDelivery", "tier": "safe", "category": "oem" },
+    { "id": "DellInc.DellMobileConnect", "tier": "safe", "category": "oem" },
+    { "id": "E046963F.LenovoCompanion", "tier": "safe", "category": "oem" },
+    { "id": "LenovoCompanyLimited.LenovoVantageService", "tier": "optional", "category": "oem", "note": "Lenovo: обновления и настройки" },
+    { "id": "B9ECED6F.ASUSPCAssistant", "tier": "optional", "category": "oem" },
+    { "id": "B9ECED6F.Glidex", "tier": "safe", "category": "oem" },
+    { "id": "B9ECED6F.ScreenPadMaster", "tier": "safe", "category": "oem" },
+    { "id": "AcerIncorporated.AcerCareCenterS", "tier": "optional", "category": "oem" },
+    { "id": "AcerIncorporated.AcerRegistration", "tier": "safe", "category": "oem" },
+    { "id": "9426MICRO-STARINTERNATION.MSICenter", "tier": "optional", "category": "oem" },
+    { "id": "9426MICRO-STARINTERNATION.BusinessCenter", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCoLtd.SamsungQuickShare", "tier": "optional", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.PCGallery", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCoLtd.SamsungFlux", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCoLtd.SamsungNotes", "tier": "optional", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.SamsungStudio", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.SamsungScreenRecording", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.Bixby", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.SamsungWelcome", "tier": "safe", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.SmartThingsWindows", "tier": "optional", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCoLtd.MultiControl", "tier": "optional", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCoLtd.SecondScreen", "tier": "optional", "category": "oem" },
+    { "id": "SAMSUNGELECTRONICSCO.LTD.PENUP", "tier": "safe", "category": "oem" },
+    { "id": "E0469640.SmartAppearance", "tier": "safe", "category": "oem" },
+    { "id": "LGElectronics.LGMonitorApp", "tier": "safe", "category": "oem" }
+  ],
+  "presets": [
+    {
+      "key": "xbox",
+      "ids": ["Microsoft.GamingApp", "Microsoft.XboxApp", "Microsoft.XboxGameOverlay", "Microsoft.XboxGamingOverlay"]
+    },
+    {
+      "key": "games",
+      "ids": [
+        "Microsoft.MicrosoftSolitaireCollection", "Microsoft.MicrosoftMahjong", "Microsoft.3DBuilder",
+        "king.com.CandyCrushSaga", "king.com.CandyCrushSodaSaga", "king.com.BubbleWitch3Saga",
+        "Asphalt8Airborne", "CaesarsSlotsFreeCasino", "COOKINGFEVER", "DisneyMagicKingdoms",
+        "FarmVille2CountryEscape", "HiddenCity", "MarchofEmpires", "flaregamesGmbH.RoyalRevolt"
+      ]
+    },
+    {
+      "key": "news",
+      "ids": [
+        "Microsoft.BingNews", "Microsoft.BingWeather", "Microsoft.BingFinance", "Microsoft.BingSports",
+        "Microsoft.BingTravel", "Microsoft.BingFoodAndDrink", "Microsoft.BingHealthAndFitness",
+        "Microsoft.BingTranslator"
+      ]
+    },
+    {
+      "key": "oem",
+      "ids": [
+        "AD2F1837.OMENCommandCenter", "AD2F1837.HPAIExperienceCenter", "AD2F1837.HPConnectedMusic",
+        "AD2F1837.HPConnectedPhotopoweredbySnapfish", "AD2F1837.HPDesktopSupportUtilities",
+        "AD2F1837.HPEasyClean", "AD2F1837.HPFileViewer", "AD2F1837.HPJumpStarts",
+        "AD2F1837.HPPCHardwareDiagnosticsWindows", "AD2F1837.HPPowerManager", "AD2F1837.HPPrinterControl",
+        "AD2F1837.HPPrivacySettings", "AD2F1837.HPQuickDrop", "AD2F1837.HPQuickTouch",
+        "AD2F1837.HPRegistration", "AD2F1837.HPSupportAssistant", "AD2F1837.HPSureShieldAI",
+        "AD2F1837.HPSystemInformation", "AD2F1837.HPWelcome", "AD2F1837.HPWorkWell", "AD2F1837.myHP",
+        "DellInc.DellSupportAssistforPCs", "DellInc.DellDigitalDelivery", "DellInc.DellMobileConnect",
+        "E046963F.LenovoCompanion", "LenovoCompanyLimited.LenovoVantageService",
+        "B9ECED6F.ASUSPCAssistant", "B9ECED6F.Glidex", "B9ECED6F.ScreenPadMaster",
+        "AcerIncorporated.AcerCareCenterS", "AcerIncorporated.AcerRegistration",
+        "9426MICRO-STARINTERNATION.MSICenter", "9426MICRO-STARINTERNATION.BusinessCenter",
+        "SAMSUNGELECTRONICSCoLtd.SamsungQuickShare", "SAMSUNGELECTRONICSCO.LTD.PCGallery",
+        "SAMSUNGELECTRONICSCoLtd.SamsungFlux", "SAMSUNGELECTRONICSCO.LTD.SamsungStudio",
+        "SAMSUNGELECTRONICSCO.LTD.SamsungScreenRecording", "SAMSUNGELECTRONICSCO.LTD.Bixby",
+        "SAMSUNGELECTRONICSCO.LTD.SamsungWelcome", "SAMSUNGELECTRONICSCO.LTD.SmartThingsWindows",
+        "SAMSUNGELECTRONICSCoLtd.MultiControl", "SAMSUNGELECTRONICSCoLtd.SecondScreen",
+        "SAMSUNGELECTRONICSCO.LTD.PENUP", "E0469640.SmartAppearance", "LGElectronics.LGMonitorApp"
+      ]
+    },
+    {
+      "key": "thirdparty",
+      "ids": [
+        "SpotifyAB.SpotifyMusic", "4DF9E0F8.Netflix", "Disney.37853FC22B2CE", "Amazon.com.Amazon",
+        "AmazonVideo.PrimeVideo", "Facebook.Facebook", "FACEBOOK.FACEBOOK", "Facebook.Instagram",
+        "BytedancePte.Ltd.TikTok", "Flipboard.Flipboard", "PandoraMediaInc.29680B314EFC2",
+        "HULULLC.HULUPLUS", "AdobeSystemsIncorporated.AdobePhotoshopExpress", "Duolingo-LearnLanguagesforFree",
+        "iHeartRadio", "TuneInRadio", "WinZipUniversal", "DrawboardPDF", "PhototasticCollage",
+        "PicsArt-PhotoStudio", "AutodeskSketchBook", "SlingTV", "OneCalendar", "NYTCrossword",
+        "ACGMediaPlayer", "CyberLinkMediaSuiteEssentials", "PolarrPhotoEditorAcademicEdition",
+        "Sidia.LiveWallpaper", "ActiproSoftwareLLC"
+      ]
+    }
+  ]
+}

@@ -31,6 +31,11 @@ public static class LogService
 
     private static readonly object FileLock = new();
 
+    /// <summary>Сколько дней хранить журналы: файлы по дате копятся при каждом запуске.</summary>
+    private const int RetentionDays = 30;
+
+    private static bool _retentionApplied;
+
     public static void Log(string message)
     {
         var line = $"{DateTime.Now:HH:mm:ss}  {message}";
@@ -39,13 +44,58 @@ public static class LogService
         {
             Directory.CreateDirectory(LogDirectory);
             lock (FileLock)
+            {
+                ApplyRetention();
                 File.AppendAllText(
                     Path.Combine(LogDirectory, $"log-{DateTime.Now:yyyy-MM-dd}.txt"),
                     line + Environment.NewLine);
+            }
         }
         catch
         {
             // журнал не должен ломать работу приложения
         }
+    }
+
+    /// <summary>Удаляет журналы старше срока хранения. Выполняется один раз за процесс.</summary>
+    private static void ApplyRetention()
+    {
+        if (_retentionApplied) return;
+        _retentionApplied = true;
+        DeleteOldLogs(LogDirectory, RetentionDays);
+    }
+
+    /// <summary>Удаляет из папки файлы log-*.txt старше retentionDays. Возвращает число удалённых.</summary>
+    public static int DeleteOldLogs(string directory, int retentionDays)
+    {
+        var removed = 0;
+        try
+        {
+            if (!Directory.Exists(directory)) return 0;
+            var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+            foreach (var file in Directory.EnumerateFiles(directory, "log-*.txt"))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+                    File.Delete(file);
+                    removed++;
+                }
+                catch (IOException)
+                {
+                    // файл занят другим процессом — удалится при следующем запуске
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        return removed;
     }
 }

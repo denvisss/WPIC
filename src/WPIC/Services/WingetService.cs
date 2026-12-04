@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -12,16 +11,21 @@ namespace WPIC.Services;
 /// </summary>
 public static class WingetService
 {
-    public static async Task<bool> IsAvailableAsync()
+    public static async Task<bool> IsAvailableAsync() => (await ProbeAsync()).Available;
+
+    /// <summary>Доступность и версия одним запуском: `winget --version` и есть проверка.</summary>
+    public static async Task<(bool Available, string? Version)> ProbeAsync(CancellationToken ct = default)
     {
         try
         {
-            var (code, _) = await RunAsync("--version", null);
-            return code == 0;
+            var (code, lines) = await RunAsync("--version", null, ct);
+            if (code != 0) return (false, null);
+            var version = lines.Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+            return (true, version);
         }
         catch
         {
-            return false;
+            return (false, null);
         }
     }
 
@@ -39,6 +43,20 @@ public static class WingetService
         var (code, _) = await RunAsync(args, log, ct);
         log?.Report(code == 0
             ? L10n.T("winget.log.installed", name)
+            : L10n.T("winget.log.exitCode", name, code));
+        return code;
+    }
+
+    /// <summary>Удаляет пакет через winget. 0 — успех; 0x8A150014 означает «пакет не найден».</summary>
+    public static async Task<int> UninstallAsync(string name, string wingetId, IProgress<string>? log, CancellationToken ct = default)
+    {
+        log?.Report(L10n.T("winget.log.uninstall", name, wingetId));
+        var args =
+            $"uninstall --id {Quote(wingetId)} -e --silent " +
+            "--accept-source-agreements --disable-interactivity";
+        var (code, _) = await RunAsync(args, log, ct);
+        log?.Report(code == 0
+            ? L10n.T("winget.log.uninstalled", name)
             : L10n.T("winget.log.exitCode", name, code));
         return code;
     }
@@ -159,8 +177,10 @@ public static class WingetService
     public static async Task<int> EnableWindowsFeatureAsync(string featureName, IProgress<string>? log, CancellationToken ct = default)
     {
         log?.Report(L10n.T("winget.log.feature", featureName));
-        var (code, _) = await RunProcessAsync("dism.exe",
-            $"/Online /Enable-Feature /FeatureName:{featureName} /All /NoRestart /English", log, ct);
+        var (code, _) = await RunProcessAsync(
+            "dism.exe",
+            $"/Online /Enable-Feature /FeatureName:{featureName} /All /NoRestart /English",
+            log, ct);
         log?.Report(code is 0 or 3010
             ? L10n.T("winget.log.featureDone", featureName)
             : L10n.T("winget.log.exitCode", featureName, code));
@@ -170,7 +190,7 @@ public static class WingetService
     // ---------- запуск winget ----------
 
     /// <summary>Запускает winget и читает его вывод построчно (вывод собирается и передаётся в progress).</summary>
-    public static Task<(int ExitCode, List<string> Lines)> RunAsync(
+    public static Task<(int ExitCode, IReadOnlyList<string> Lines)> RunAsync(
         string arguments, IProgress<string>? progress, CancellationToken ct = default)
     {
         var alias = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -178,38 +198,18 @@ public static class WingetService
         return RunProcessAsync(System.IO.File.Exists(alias) ? alias : "winget", arguments, progress, ct);
     }
 
-    private static async Task<(int ExitCode, List<string> Lines)> RunProcessAsync(
+    private static async Task<(int ExitCode, IReadOnlyList<string> Lines)> RunProcessAsync(
         string fileName, string arguments, IProgress<string>? progress, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(fileName, arguments)
-        {
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        var lines = new List<string>();
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException(L10n.T("winget.err.start"));
-        using var ctRegistration = ct.Register(() =>
-        {
-            try { process.Kill(entireProcessTree: true); } catch { }
-        });
-
-        void OnLine(string? data, bool isError)
-        {
-            if (string.IsNullOrWhiteSpace(data)) return;
-            lock (lines) lines.Add(data);
-            progress?.Report((isError ? "  [!] " : "  ") + data);
-        }
-
-        process.OutputDataReceived += (_, e) => OnLine(e.Data, false);
-        process.ErrorDataReceived += (_, e) => OnLine(e.Data, true);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        await process.WaitForExitAsync(ct);
-        return (process.ExitCode, lines);
+        var result = await ProcessRunner.RunAsync(
+            fileName,
+            arguments,
+            ct,
+            progress is null ? null : progress.Report,
+            Encoding.UTF8,
+            linePrefix: "  ",
+            errorPrefix: "  [!] ");
+        return (result.ExitCode, result.Lines);
     }
 
     private static string Quote(string value) => "\"" + value.Replace("\"", "") + "\"";

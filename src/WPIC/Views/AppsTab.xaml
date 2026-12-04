@@ -90,6 +90,13 @@
                                 <Button x:Name="BtnInstallSelected" Style="{DynamicResource PrimaryButton}"
                                         Content="{loc:L10n apps.install.selected}" Click="BtnInstallSelected_Click"/>
                             </StackPanel>
+                            <Grid Margin="12,0,0,0">
+                                <TextBox x:Name="TxtCatalogFilter" Padding="8,6" FontSize="13"
+                                         TextChanged="TxtCatalogFilter_TextChanged"/>
+                                <TextBlock x:Name="TxtCatalogFilterHint" Text="{loc:L10n apps.catalog.filterHint}"
+                                           Foreground="{DynamicResource Brush.TextSecondary}" Margin="10,0,0,0"
+                                           VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            </Grid>
                         </DockPanel>
                     </Border>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -123,6 +130,8 @@
                                 <Button x:Name="BtnUpgradeSelected" Style="{DynamicResource PrimaryButton}"
                                         Content="{loc:L10n apps.upgrade.selected}" Margin="8,0,0,0"
                                         Click="BtnUpgradeSelected_Click"/>
+                                <Button x:Name="BtnUpgradeAll" Content="{loc:L10n apps.upgrade.all}" Margin="8,0,0,0"
+                                        Click="BtnUpgradeAll_Click"/>
                                 <Button Content="{loc:L10n apps.selectAll}" Margin="8,0,0,0" Click="BtnUpSelAll_Click"/>
                                 <Button Content="{loc:L10n apps.selectNone}" Margin="8,0,0,0" Click="BtnUpSelNone_Click"/>
                             </StackPanel>
@@ -295,6 +304,10 @@
                                                         HorizontalAlignment="Stretch"
                                                         Content="{Binding InstallText}" IsEnabled="{Binding CanInstall}"
                                                         Click="BtnInstallSearch_Click" ToolTip="{Binding Id}"/>
+                                                <Button Margin="0,6,0,0" HorizontalAlignment="Stretch"
+                                                        Content="{loc:L10n apps.btn.uninstall}"
+                                                        IsEnabled="{Binding CanInstall}"
+                                                        Click="BtnUninstallSearch_Click" ToolTip="{Binding Id}"/>
                                                 <TextBlock Text="{Binding SourceLabel}" FontSize="11" Margin="0,6,0,0"
                                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                            Foreground="{DynamicResource Brush.TextSecondary}"/>

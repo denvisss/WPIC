@@ -254,18 +254,14 @@ public sealed class TweakService
     private static async Task RunCommandAsync(string command, IProgress<string>? log)
     {
         log?.Report(L10n.T("tweak.log.command", command));
-        var psi = new ProcessStartInfo("cmd.exe", $"/c {command}")
-        {
-            CreateNoWindow = true, UseShellExecute = false,
-            RedirectStandardOutput = true, RedirectStandardError = true
-        };
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException(L10n.T("tweak.err.cmdStart"));
-        process.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log?.Report("  " + e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log?.Report("  [!] " + e.Data); };
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0) throw new InvalidOperationException(L10n.T("tweak.err.commandExit", process.ExitCode, command));
+        var result = await ProcessRunner.RunAsync(
+            "cmd.exe",
+            new[] { "/c", command },
+            onLine: log is null ? null : log.Report,
+            errorPrefix: "  [!] ",
+            linePrefix: "  ");
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(L10n.T("tweak.err.commandExit", result.ExitCode, command));
     }
 
     private static RegistryValueKind Kind(string type) => type switch

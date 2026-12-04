@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -32,7 +31,6 @@ public static class WingetBootstrapService
     public const string UiXamlUrl =
         "https://github.com/microsoft/microsoft-ui-xaml/releases/download/v2.8.6/Microsoft.UI.Xaml.2.8.x64.appx";
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
     private static bool? _cacheValid;
 
     public static string CacheDir => Path.Combine(LogService.DataDirectory, PayloadDirName);
@@ -107,24 +105,14 @@ public static class WingetBootstrapService
         {
             try
             {
-                using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-                response.EnsureSuccessStatusCode();
-                var total = response.Content.Headers.ContentLength ?? 0;
-                await using var source = await response.Content.ReadAsStreamAsync(ct);
-                await using var target = File.Create(dest);
-                var buffer = new byte[81920];
-                long read = 0, nextReport = 0;
-                int chunk;
-                while ((chunk = await source.ReadAsync(buffer, ct)) > 0)
+                long nextReport = 0;
+                var ok = await Net.DownloadFileAsync(url, dest, TimeSpan.FromSeconds(60), ct, (read, total) =>
                 {
-                    await target.WriteAsync(buffer.AsMemory(0, chunk), ct);
-                    read += chunk;
-                    if (total > 0 && read >= nextReport)
-                    {
-                        nextReport = read + 8_000_000;
-                        log?.Report(L10n.T("winget.dl.progress", read / 1048576, total / 1048576));
-                    }
-                }
+                    if (total <= 0 || read < nextReport) return;
+                    nextReport = read + 8_000_000;
+                    log?.Report(L10n.T("winget.dl.progress", read / 1048576, total / 1048576));
+                });
+                if (!ok) throw new InvalidOperationException(L10n.T("winget.dl.verifyFailed", Path.GetFileName(dest)));
                 return;
             }
             catch (OperationCanceledException) { throw; }
@@ -246,36 +234,17 @@ public static class WingetBootstrapService
         if (!PackageFiles.All(f => File.Exists(Path.Combine(payloadDir, f)))) return false;
         log?.Report(L10n.T("winget.boot.installing"));
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(BuildInstallScript(payloadDir)));
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded }) psi.ArgumentList.Add(arg);
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException(L10n.T("winget.err.start"));
-        using var registration = ct.Register(() =>
-        {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-        });
-        var lines = new List<string>();
-        void OnLine(string? data, bool isError)
-        {
-            if (string.IsNullOrWhiteSpace(data)) return;
-            lock (lines) lines.Add(data);
-            log?.Report(isError ? "  [!] " + data : data);
-        }
-        process.OutputDataReceived += (_, e) => OnLine(e.Data, false);
-        process.ErrorDataReceived += (_, e) => OnLine(e.Data, true);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        await process.WaitForExitAsync(ct);
-        var ok = process.ExitCode == 0 && lines.Any(l => l.Contains("WPIC-BOOTSTRAP-OK", StringComparison.Ordinal)) &&
+        var result = await ProcessRunner.RunAsync(
+            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded },
+            ct,
+            log is null ? null : log.Report,
+            Encoding.UTF8,
+            errorPrefix: "  [!] ");
+        var ok = result.ExitCode == 0 &&
+                 result.Lines.Any(l => l.Contains("WPIC-BOOTSTRAP-OK", StringComparison.Ordinal)) &&
                  await WingetService.IsAvailableAsync();
-        log?.Report(ok ? L10n.T("winget.boot.done") : L10n.T("winget.boot.failed", process.ExitCode));
+        log?.Report(ok ? L10n.T("winget.boot.done") : L10n.T("winget.boot.failed", result.ExitCode));
         return ok;
     }
 
@@ -289,19 +258,8 @@ public static class WingetBootstrapService
 
     private static async Task<(int Code, string Output)> RunToolAsync(string exe, string[] args, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(exe)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var arg in args) psi.ArgumentList.Add(arg);
-        using var process = Process.Start(psi)!;
-        var stdout = process.StandardOutput.ReadToEndAsync(ct);
-        var stderr = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
-        return (process.ExitCode, await stdout + await stderr);
+        var result = await ProcessRunner.RunAsync(exe, args, ct);
+        return (result.ExitCode, result.Output);
     }
 
     private static string Escape(string path) => path.Replace("'", "''");

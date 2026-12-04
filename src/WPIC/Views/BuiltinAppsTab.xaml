@@ -29,12 +29,21 @@
                 </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Success}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{loc:L10n tweaks.risk.green}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                    <TextBlock Text="{loc:L10n bloat.tier.safe}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Warning}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{loc:L10n tweaks.risk.yellow}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                    <TextBlock Text="{loc:L10n bloat.tier.optional}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Danger}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{loc:L10n tweaks.risk.red}" Margin="5,0,0,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                    <TextBlock Text="{loc:L10n bloat.tier.unsafe}" Margin="5,0,0,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
                 </StackPanel>
+                <WrapPanel Margin="0,8,0,0">
+                    <ComboBox x:Name="CmbCategory" MinWidth="190" Margin="0,0,8,8"
+                              SelectionChanged="CmbCategory_SelectionChanged"/>
+                    <ComboBox x:Name="CmbPreset" MinWidth="190" Margin="0,0,8,8"/>
+                    <Button x:Name="BtnApplyPreset" Content="{loc:L10n bloat.preset.apply}" Margin="0,0,8,8"
+                            Click="BtnApplyPreset_Click"/>
+                    <CheckBox x:Name="ChkAllowUnsafe" Content="{loc:L10n bloat.allowUnsafe}" Margin="4,0,8,8"
+                              VerticalAlignment="Center" Checked="ChkAllowUnsafe_Changed" Unchecked="ChkAllowUnsafe_Changed"/>
+                </WrapPanel>
                 <TextBlock Text="{loc:L10n bloat.notice}" Margin="0,8,0,0" Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" FontSize="12"/>
             </StackPanel>
         </Border>
@@ -74,7 +83,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding IsSelectable}"
+                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding CanSelect}"
                                           AutomationProperties.Name="{Binding Name}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                 <Grid Grid.Column="1" Width="36" Height="36" Margin="0,0,12,0" VerticalAlignment="Center">
                                     <Border Background="{DynamicResource Brush.FieldBg}" CornerRadius="6"/>
@@ -120,7 +129,13 @@
                                         <TextBlock Text="{Binding DateText}" FontSize="11" Foreground="{DynamicResource Brush.TextSecondary}"/>
                                         <TextBlock Text="{Binding Status}" FontSize="11" Margin="12,0,0,0"
                                                    Foreground="{DynamicResource Brush.Accent}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding CategoryName}" FontSize="11" Margin="12,0,0,0"
+                                                   Foreground="{DynamicResource Brush.TextSecondary}"/>
                                     </WrapPanel>
+                                    <!-- чем опасно удаление: важно для неопытного пользователя -->
+                                    <TextBlock Text="{Binding Warning}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource Brush.Danger}"
+                                               Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>

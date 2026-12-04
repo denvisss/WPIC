@@ -1,6 +1,6 @@
 ﻿; Установщик «один файл»: приложение (+ пак драйверов в full; /DLITE — только приложение).
 #define AppName "Windows Post-Install Client"
-#define AppVersion "1.2.0"
+#define AppVersion "1.3.0"
 #define AppPublisher "denvisss"
 #define AppExeName "WindowsPostInstallClient.exe"
 #define PublishDir SourcePath + "publish"

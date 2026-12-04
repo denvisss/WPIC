@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace WPIC.Services;
 
 /// <summary>Создание точки восстановления системы перед опасными операциями.</summary>
@@ -8,38 +6,30 @@ public static class RestorePointService
     public static async Task<bool> CreateAsync(IProgress<string>? log)
     {
         log?.Report(L10n.T("rp.log.creating"));
-        var psi = new ProcessStartInfo("powershell.exe",
-            "-NoProfile -ExecutionPolicy Bypass -Command \"Checkpoint-Computer -Description 'WPIC backup' -RestorePointType MODIFY_SETTINGS\"")
+        ProcessRunner.Result result;
+        try
         {
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        using var process = Process.Start(psi);
-        if (process == null)
+            result = await ProcessRunner.RunAsync("powershell.exe", new[]
+            {
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                "Checkpoint-Computer -Description 'WPIC backup' -RestorePointType MODIFY_SETTINGS"
+            });
+        }
+        catch (Exception ex)
         {
-            log?.Report(L10n.T("rp.err.start"));
+            log?.Report(L10n.T("rp.err.start") + " " + ex.Message);
             return false;
         }
 
-        // оба потока читаются параллельно, иначе возможен дедлок при заполнении буфера stderr
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorsTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = await outputTask;
-        var errors = await errorsTask;
-
-        if (!string.IsNullOrWhiteSpace(output)) log?.Report(output.Trim());
-
-        if (process.ExitCode == 0)
+        if (result.StandardOutput.Trim().Length > 0) log?.Report(result.StandardOutput.Trim());
+        if (result.ExitCode == 0)
         {
             log?.Report(L10n.T("rp.log.created"));
             return true;
         }
 
-        log?.Report(L10n.T("rp.log.failed", process.ExitCode));
-        if (!string.IsNullOrWhiteSpace(errors)) log?.Report("  " + errors.Trim());
+        log?.Report(L10n.T("rp.log.failed", result.ExitCode));
+        if (result.ErrorOutput.Trim().Length > 0) log?.Report("  " + result.ErrorOutput.Trim());
         log?.Report(L10n.T("rp.log.hint"));
         return false;
     }

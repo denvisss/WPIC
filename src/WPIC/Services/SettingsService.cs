@@ -40,7 +40,11 @@ public static class SettingsService
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, Json.Options));
+            // Пишем через временный файл и переименование: падение посреди записи
+            // не должно оставлять обрезанный settings.json.
+            var temporary = FilePath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(settings, Json.Options));
+            File.Move(temporary, FilePath, overwrite: true);
         }
         catch (Exception ex)
         {

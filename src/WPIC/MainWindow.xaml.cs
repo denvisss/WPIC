@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
 using WPIC.Services;
 using WPIC.Views;
 
@@ -9,11 +13,22 @@ namespace WPIC;
 
 public partial class MainWindow : Window
 {
+    /// <summary>Сколько последних строк журнала держим в интерфейсе (файл на диске хранит всё).</summary>
+    private const int MaxLogLines = 2000;
+
+    private readonly Queue<string> _pendingLogLines = new();
+    private readonly DispatcherTimer _logFlushTimer;
     private bool _envBusy;
 
     public MainWindow()
     {
         InitializeComponent();
+        // Строки копятся в очереди и вставляются пачкой: при установке winget пишет
+        // десятки строк в секунду, и по одной вставке интерфейс заметно тормозит.
+        _logFlushTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background,
+            (_, _) => FlushLog(), Dispatcher);
+        _logFlushTimer.Start();
+
         LogService.EntryAdded += OnLogEntry;
         LogService.Log(L10n.T("main.log.started"));
         LogService.Log(L10n.T("main.log.configDir", ConfigService.ConfigDirectory));
@@ -56,13 +71,8 @@ public partial class MainWindow : Window
         SetEnvButtonsEnabled(false);
         try
         {
-            var wingetOk = await WingetService.IsAvailableAsync();
-            string? wingetVersion = null;
-            if (wingetOk)
-            {
-                var (_, lines) = await WingetService.RunAsync("--version", null);
-                wingetVersion = lines.Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
-            }
+            // один запуск winget --version даёт и доступность, и номер версии
+            var (wingetOk, wingetVersion) = await WingetService.ProbeAsync();
             var storeOk = await WingetBootstrapService.IsStoreInstalledAsync();
             var nicOk = await Task.Run(() =>
                 DriverPackService.FindProblemNetDevices(
@@ -178,6 +188,75 @@ public partial class MainWindow : Window
         dialog.ShowDialog();
     }
 
+    // ---------- профиль ----------
+
+    private void BtnProfile_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = (Button)sender, Placement = PlacementMode.Bottom };
+        var save = new MenuItem { Header = L10n.T("profile.save") };
+        save.Click += (_, _) => SaveProfile();
+        var load = new MenuItem { Header = L10n.T("profile.load") };
+        load.Click += async (_, _) => await LoadProfileAsync();
+        menu.Items.Add(save);
+        menu.Items.Add(load);
+        menu.IsOpen = true;
+    }
+
+    private void SaveProfile()
+    {
+        Directory.CreateDirectory(ProfileService.DefaultDirectory);
+        var dialog = new SaveFileDialog
+        {
+            Title = L10n.T("profile.save"),
+            Filter = ProfileService.FileFilter,
+            InitialDirectory = ProfileService.DefaultDirectory,
+            FileName = ProfileService.SuggestedFileName()
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            var profile = ProfileService.Capture(TabApps.SelectedAppIds, TabTweaks.SelectedTweakIds,
+                Path.GetFileNameWithoutExtension(dialog.FileName));
+            ProfileService.Save(dialog.FileName, profile);
+            LogService.Log(L10n.T("profile.saved", profile.Apps.Count, profile.Tweaks.Count));
+            ThemedMessageBox.Show(L10n.T("profile.saved", profile.Apps.Count, profile.Tweaks.Count),
+                L10n.T("profile.title"), MessageBoxButton.OK, MessageBoxImage.Information, this);
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(ex.Message);
+            ThemedMessageBox.Show(L10n.T("profile.error", ex.Message), L10n.T("profile.title"),
+                MessageBoxButton.OK, MessageBoxImage.Error, this);
+        }
+    }
+
+    private async Task LoadProfileAsync()
+    {
+        Directory.CreateDirectory(ProfileService.DefaultDirectory);
+        var dialog = new OpenFileDialog
+        {
+            Title = L10n.T("profile.load"),
+            Filter = ProfileService.FileFilter,
+            InitialDirectory = ProfileService.DefaultDirectory
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var profile = ProfileService.Load(dialog.FileName);
+        if (profile == null)
+        {
+            ThemedMessageBox.Show(L10n.T("profile.error", Path.GetFileName(dialog.FileName)),
+                L10n.T("profile.title"), MessageBoxButton.OK, MessageBoxImage.Warning, this);
+            return;
+        }
+
+        TabApps.ApplyAppSelection(profile.Apps);
+        await TabTweaks.ApplyTweakSelectionAsync(profile.Tweaks);
+        LogService.Log(L10n.T("profile.loaded", profile.Apps.Count, profile.Tweaks.Count));
+        ThemedMessageBox.Show(L10n.T("profile.loaded", profile.Apps.Count, profile.Tweaks.Count),
+            L10n.T("profile.title"), MessageBoxButton.OK, MessageBoxImage.Information, this);
+    }
+
     private void BtnOpenLog_Click(object sender, RoutedEventArgs e)
     {
         Directory.CreateDirectory(LogService.LogDirectory);
@@ -221,11 +300,29 @@ public partial class MainWindow : Window
 
     private void OnLogEntry(string line)
     {
+        if (Dispatcher.HasShutdownFinished) return;
         Dispatcher.BeginInvoke(() =>
         {
-            TxtLog.AppendText(line + Environment.NewLine);
-            TxtLog.ScrollToEnd();
+            _pendingLogLines.Enqueue(line);
             StatusText.Content = line.Length > 140 ? line[..140] + "…" : line;
         });
+    }
+
+    /// <summary>Вставляет накопленные строки одной операцией и обрезает журнал до последних строк.</summary>
+    private void FlushLog()
+    {
+        if (_pendingLogLines.Count == 0) return;
+        var batch = new System.Text.StringBuilder();
+        while (_pendingLogLines.Count > 0) batch.Append(_pendingLogLines.Dequeue()).Append(Environment.NewLine);
+        TxtLog.AppendText(batch.ToString());
+
+        var excess = TxtLog.LineCount - MaxLogLines;
+        if (excess > 0)
+        {
+            // TextBox индексирует строки с нуля; первая строка начинается со смещения 0.
+            var cut = TxtLog.GetCharacterIndexFromLineIndex(excess);
+            if (cut > 0) TxtLog.Text = TxtLog.Text[cut..];
+        }
+        TxtLog.ScrollToEnd();
     }
 }
