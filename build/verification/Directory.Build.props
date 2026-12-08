@@ -1,0 +1,14 @@
+<Project>
+
+  <!--
+    Все офскрин-харнесы лежат в одной папке. По умолчанию MSBuild даёт им общий
+    obj и bin, из-за чего промежуточные файлы перетирают друг друга и запуск
+    одного харнеса может выполнить сборку другого. Разводим выходные каталоги
+    по имени проекта.
+  -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+
+</Project>

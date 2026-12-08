@@ -84,15 +84,18 @@ public static class SystemHealthService
         var pending = new List<string>();
         try
         {
-            if (Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") != null)
-                pending.Add("CBS");
-            if (Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") != null)
-                pending.Add("WindowsUpdate");
-            if (Registry.LocalMachine.OpenSubKey(
-                    @"SYSTEM\CurrentControlSet\Control\Session Manager")?.GetValue("PendingFileRenameOperations") != null)
-                pending.Add("PendingFileRename");
+            // Ключи закрываем сразу: иначе хэндлы RegistryKey висели до сборки мусора.
+            using (var cbs = Registry.LocalMachine.OpenSubKey(
+                       @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"))
+                if (cbs != null) pending.Add("CBS");
+
+            using (var update = Registry.LocalMachine.OpenSubKey(
+                       @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
+                if (update != null) pending.Add("WindowsUpdate");
+
+            using (var session = Registry.LocalMachine.OpenSubKey(
+                       @"SYSTEM\CurrentControlSet\Control\Session Manager"))
+                if (session?.GetValue("PendingFileRenameOperations") != null) pending.Add("PendingFileRename");
         }
         catch (Exception ex)
         {

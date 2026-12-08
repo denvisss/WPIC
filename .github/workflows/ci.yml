@@ -2,7 +2,17 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -15,4 +25,72 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Test
-        run: dotnet test tests/WPIC.Tests/WPIC.Tests.csproj -c Release --nologo
+        run: dotnet test tests\WPIC.Tests\WPIC.Tests.csproj -c Release --nologo
+
+      - name: Build (Release, без предупреждений как ошибка)
+        run: dotnet build src\WPIC\WPIC.csproj -c Release --nologo -warnaserror
+
+      # Офскрин-харнесы проверяют настоящие вкладки WPF: защита от удаления
+      # опасных приложений, фильтры, профили, панель состояния.
+      - name: UI harnesses
+        run: pwsh -NoProfile -File build\verification\run-harnesses.ps1 -Configuration Release
+
+  publish-check:
+    # Сборка установщика ловит ошибки упаковки, которые не видит dotnet test:
+    # битый installer.iss или потерянные встроенные ресурсы доезжали до релиза.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: chrislieba/setup-inno-setup@v1
+        with:
+          inno-version: '6.3.0'
+
+      - name: Publish single-file
+        run: >
+          dotnet publish src\WPIC\WPIC.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -o build\publish --nologo
+
+      - name: Проверить встроенные ресурсы
+        shell: pwsh
+        run: |
+          $dll = 'build\publish\WindowsPostInstallClient.dll'
+          if (-not (Test-Path $dll)) { throw 'publish не создал сборку' }
+          $names = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll)).GetManifestResourceNames()
+          foreach ($expected in @(
+              'WPIC.configs.apps.json',
+              'WPIC.configs.tweaks.json',
+              'WPIC.configs.bloat.json',
+              'WPIC.Resources.strings.ru.json',
+              'WPIC.Resources.strings.en.json',
+              'WPIC.Tools.7za64.exe')) {
+              if ($names -notcontains $expected) { throw "Нет встроенного ресурса: $expected" }
+          }
+          foreach ($config in @('apps.json', 'tweaks.json', 'bloat.json')) {
+              $path = "build\publish\configs\$config"
+              if (-not (Test-Path $path)) { throw "Нет конфига рядом с exe: $config" }
+              try { Get-Content $path -Raw | ConvertFrom-Json | Out-Null }
+              catch { throw "Конфиг не разбирается: $config" }
+          }
+          Write-Output 'RESOURCES-OK'
+
+      - name: Собрать установщик
+        shell: pwsh
+        run: |
+          # Полный установщик требует курируемый пак драйверов (build\payload),
+          # которого в репозитории нет: он готовится скриптом build\run-curate.ps1
+          # из внешних списков. Для проверки упаковки собирается минимальный payload
+          # из 7-Zip, уже лежащего в исходниках.
+          New-Item -ItemType Directory -Force -Path build\payload\DriverPack | Out-Null
+          Copy-Item src\WPIC\Tools\7za64.exe build\payload\DriverPack\7za64.exe -Force
+          & src\WPIC\Tools\7za64.exe a -t7z -mx=1 -bd build\payload\DriverPack\WPIC-Drivers.7z build\payload\DriverPack\7za64.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать тестовый пак драйверов' }
+          & ISCC.exe '/DLITE' '/DAppVersion=0.0.0-ci' build\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Сборка установщика не прошла' }
+          if (-not (Test-Path build\installer\WPIC_0.0.0-ci-lite.exe)) { throw 'Установщик не создан' }
+          Write-Output 'INSTALLER-OK'

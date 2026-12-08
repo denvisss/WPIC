@@ -24,10 +24,13 @@ public static class Net
             MaxConnectionsPerServer = 8
         })
         {
-            // Верхняя граница; конкретные вызовы задают свой, меньший таймаут.
-            Timeout = TimeSpan.FromMinutes(30)
+            // Глобального лимита нет намеренно: он действовал на всю загрузку целиком,
+            // и 302 МБ установщика на медленном канале не успевали скачаться.
+            // Время ожидания задаётся на каждый запрос, а зависание на середине
+            // файла ловит watchdog в DownloadFileAsync.
+            Timeout = Timeout.InfiniteTimeSpan
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WPIC/1.2 (Windows Post-Install Client)");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("WPIC/1.3 (Windows Post-Install Client)");
         return client;
     }
 
@@ -75,25 +78,37 @@ public static class Net
         return response;
     }
 
-    /// <summary>Скачивание файла с прогрессом по байтам.</summary>
+    /// <summary>
+    /// Скачивание файла с прогрессом по байтам.
+    /// headerTimeout ограничивает только ожидание заголовков ответа, а stallTimeout —
+    /// паузу между пакетами данных: медленная, но живая передача не обрывается,
+    /// а зависший сервер обрывается.
+    /// </summary>
     public static async Task<bool> DownloadFileAsync(
         string url, string destination, TimeSpan headerTimeout, CancellationToken ct,
-        Action<long, long>? progress = null)
+        Action<long, long>? progress = null, TimeSpan? stallTimeout = null)
     {
         using var response = await GetStreamAsync(url, headerTimeout, ct).ConfigureAwait(false);
         if (response == null) return false;
 
+        var stall = stallTimeout ?? TimeSpan.FromSeconds(90);
+        using var stallCts = new CancellationTokenSource();
+        stallCts.CancelAfter(stall);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, stallCts.Token);
+
         var total = response.Content.Headers.ContentLength ?? 0;
-        await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var source = await response.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
         await using var target = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None,
             81920, useAsync: true);
 
         var buffer = new byte[81920];
         long read = 0;
         int chunk;
-        while ((chunk = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        while ((chunk = await source.ReadAsync(buffer, linked.Token).ConfigureAwait(false)) > 0)
         {
-            await target.WriteAsync(buffer.AsMemory(0, chunk), ct).ConfigureAwait(false);
+            // данные идут — сбрасываем watchdog
+            stallCts.CancelAfter(stall);
+            await target.WriteAsync(buffer.AsMemory(0, chunk), linked.Token).ConfigureAwait(false);
             read += chunk;
             progress?.Invoke(read, total);
         }

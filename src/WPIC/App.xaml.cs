@@ -39,5 +39,11 @@ public partial class App : Application
                     ThemeService.Apply(ThemeService.System);
             }, Dispatcher);
         watcher.Start();
+
+        // Окно создаётся вручную (без StartupUri), чтобы запуск с профилем
+        // можно было обработать до показа интерфейса.
+        var window = new MainWindow();
+        MainWindow = window;
+        window.Show();
     }
 }

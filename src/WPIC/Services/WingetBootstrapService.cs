@@ -35,21 +35,43 @@ public static class WingetBootstrapService
 
     public static string CacheDir => Path.Combine(LogService.DataDirectory, PayloadDirName);
 
-    /// <summary>Готовый набор пакетов в %LOCALAPPDATA%\WPIC\winget; null, если он ещё не скачан.</summary>
+    /// <summary>
+    /// Готовый набор пакетов в %LOCALAPPDATA%\WPIC\winget; null, если он ещё не скачан
+    /// или повреждён. Сверяется не только размер, но и SHA-256: раньше достаточно было
+    /// подменить файл того же размера, и битый пакет устанавливался как есть.
+    /// </summary>
     public static string? FindPayload()
     {
         if (_cacheValid == true) return CacheDir;
         var dir = CacheDir;
-        if (PayloadFiles.All(p =>
-            {
-                var path = Path.Combine(dir, p.File);
-                return File.Exists(path) && new FileInfo(path).Length == p.Size;
-            }))
+        foreach (var payload in PayloadFiles)
         {
-            _cacheValid = true;
-            return dir;
+            var path = Path.Combine(dir, payload.File);
+            if (!File.Exists(path)) return null;
+            if (new FileInfo(path).Length != payload.Size) return null;
+            if (!HasExpectedHash(path, payload.Sha256)) return null;
         }
-        return null;
+        _cacheValid = true;
+        return dir;
+    }
+
+    /// <summary>Сверяет SHA-256 файла с ожидаемым.</summary>
+    private static bool HasExpectedHash(string path, string expected)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var actual = Convert.ToHexString(SHA256.HashData(stream));
+            return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Скачивает пакеты winget (интернет обязателен) и устанавливает их.</summary>

@@ -13,6 +13,11 @@ namespace WPIC.Services;
 /// </summary>
 public static class ProcessRunner
 {
+    /// <summary>
+    /// Предел ожидания процесса. Установка пакета через winget идёт долго,
+    /// но не настолько: без предела зависшая внешняя программа блокирует вкладку навсегда.
+    /// </summary>
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
     /// <param name="ExitCode">Код выхода процесса.</param>
     /// <param name="StandardOutput">Весь stdout.</param>
     /// <param name="ErrorOutput">Весь stderr.</param>
@@ -75,7 +80,12 @@ public static class ProcessRunner
         }
 
         using var process = Process.Start(psi) ?? throw new InvalidOperationException(L10n.T("proc.err.start"));
-        using var registration = ct.Register(() =>
+
+        // Таймаут нужен: без него зависший cmd/powershell блокировал вкладку навсегда.
+        // Отмена вызывающего и таймаут различаются: оба убивают процесс, но сообщают разное.
+        using var timeoutCts = new CancellationTokenSource(DefaultTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        using var registration = linked.Token.Register(() =>
         {
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
@@ -88,7 +98,7 @@ public static class ProcessRunner
 
         async Task PumpAsync(StreamReader reader, StringBuilder sink, bool isError)
         {
-            while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } text)
+            while (await reader.ReadLineAsync(linked.Token).ConfigureAwait(false) is { } text)
             {
                 lock (sink) sink.AppendLine(text);
                 if (!isError) lock (lines) lines.Add(text);
@@ -100,9 +110,22 @@ public static class ProcessRunner
         // Оба потока стартуют до ожидания: иначе переполненный буфер stderr блокирует процесс.
         var outputPump = PumpAsync(process.StandardOutput, stdout, false);
         var errorPump = PumpAsync(process.StandardError, stderr, true);
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
-        // Дочитываем хвост: WaitForExitAsync не гарантирует, что потоки уже прочитаны.
-        await Task.WhenAll(outputPump, errorPump).ConfigureAwait(false);
+
+        try
+        {
+            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            // Дочитываем хвост: WaitForExitAsync не гарантирует, что потоки уже прочитаны.
+            await Task.WhenAll(outputPump, errorPump).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Дочитываем потоки, чтобы не осталось неотслеженных исключений,
+            // и различаем отмену вызывающего и собственную отмену по таймауту.
+            await Task.WhenAll(outputPump, errorPump).ConfigureAwait(false);
+            if (!ct.IsCancellationRequested)
+                throw new TimeoutException(L10n.T("proc.err.timeout", DefaultTimeout.TotalSeconds));
+            throw;
+        }
 
         return new Result(process.ExitCode, stdout.ToString(), stderr.ToString(), lines);
     }

@@ -13,11 +13,14 @@ public static class ConfigService
 
     public static async Task<TweakCatalog> LoadTweaksAsync() => await LoadAsync<TweakCatalog>("tweaks.json");
 
-    public static async Task<BloatCatalog> LoadBloatAsync() => await LoadAsync<BloatCatalog>("bloat.json");
-
     /// <summary>Синхронная версия для мест, где ждать нельзя (ленивая инициализация каталога).</summary>
     public static BloatCatalog LoadBloat() => Load<BloatCatalog>("bloat.json");
 
+    /// <summary>Синхронная загрузка каталога приложений (для проверок целостности).</summary>
+    public static AppCatalog LoadApps() => Load<AppCatalog>("apps.json");
+
+    /// <summary>Синхронная загрузка каталога твиков (для проверок целостности).</summary>
+    public static TweakCatalog LoadTweaks() => Load<TweakCatalog>("tweaks.json");
     private static async Task<T> LoadAsync<T>(string fileName) where T : new()
     {
         var path = Path.Combine(ConfigDirectory, fileName);

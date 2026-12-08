@@ -37,7 +37,11 @@ public static class IconService
         {
             await gate.WaitAsync(ct);
             try { await body(item); }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                // отмена — это не ошибка загрузки иконки: пробрасываем дальше
+                throw;
+            }
             finally { gate.Release(); }
         });
         await Task.WhenAll(tasks);
@@ -91,6 +95,10 @@ public static class IconService
                 if (bytes == null || !LooksLikeImage(bytes)) continue;
                 await File.WriteAllBytesAsync(cacheFile, bytes, ct);
                 return bytes;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {

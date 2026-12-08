@@ -301,7 +301,11 @@ public static class BuiltinAppService
     private static void SaveRemoved(List<RemovedAppRecord> records)
     {
         Directory.CreateDirectory(LogService.DataDirectory);
-        File.WriteAllText(RemovedFile, JsonSerializer.Serialize(records, Json.Options));
+        // Атомарная запись: падение посреди сохранения не должно терять
+        // журнал уже удалённых приложений (иначе они «исчезали» из списка восстановления).
+        var temporary = RemovedFile + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(records, Json.Options));
+        File.Move(temporary, RemovedFile, overwrite: true);
     }
 
     public static async Task RemoveAsync(BuiltinApp app, IProgress<string>? log = null, bool removeProvisioned = false, CancellationToken ct = default)

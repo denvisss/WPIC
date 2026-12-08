@@ -89,7 +89,8 @@ public sealed class TweakService
         return SerializeValue(current) == SerializeValue(ToValue(action.Value, action.RegType));
     }
 
-    public async Task ApplyAsync(Tweak tweak, string backupDir, IProgress<string>? log)
+    public async Task ApplyAsync(Tweak tweak, string backupDir, IProgress<string>? log,
+        CancellationToken ct = default)
     {
         EnsureSupported(tweak);
         var actions = ActionsForBuild(tweak, CurrentBuild).ToList();
@@ -112,32 +113,50 @@ public sealed class TweakService
                 SaveJson(_originalsFile, originals);
             }
         }
-        foreach (var action in actions)
+
+        // Счётчик применённых действий: при сбое на середине сообщаем, что часть
+        // изменений уже сделана. Состояние «применён» не меняется намеренно —
+        // снимок оригинала сохраняется до выполнения действий, поэтому повторное
+        // применение не подменяет его, а откат восстанавливает всё как было.
+        var applied = 0;
+        try
         {
-            switch (action.Type)
+            foreach (var action in actions)
             {
-                case "registry":
-                    using (var key = OpenKey(action.Key, writable: true, create: true)!)
-                        key.SetValue(action.ValueName, ToValue(action.Value, action.RegType), Kind(action.RegType));
-                    log?.Report(L10n.T("tweak.log.registrySet", action.Key, action.ValueName, action.Value));
-                    break;
-                case "systemParameter":
-                    _systemParameters.Write(action.Parameter,
-                        WindowsSystemParameters.DisabledState(action.Parameter, _systemParameters.Read(action.Parameter)));
-                    log?.Report(L10n.T("tweak.log.parameterSet", action.Parameter));
-                    break;
-                case "command":
-                    await RunCommandAsync(action.Command, log);
-                    break;
-                default:
-                    throw new InvalidOperationException(L10n.T("tweak.log.unknownType", action.Type));
+                ct.ThrowIfCancellationRequested();
+                switch (action.Type)
+                {
+                    case "registry":
+                        using (var key = OpenKey(action.Key, writable: true, create: true)!)
+                            key.SetValue(action.ValueName, ToValue(action.Value, action.RegType), Kind(action.RegType));
+                        log?.Report(L10n.T("tweak.log.registrySet", action.Key, action.ValueName, action.Value));
+                        break;
+                    case "systemParameter":
+                        _systemParameters.Write(action.Parameter,
+                            WindowsSystemParameters.DisabledState(action.Parameter, _systemParameters.Read(action.Parameter)));
+                        log?.Report(L10n.T("tweak.log.parameterSet", action.Parameter));
+                        break;
+                    case "command":
+                        await RunCommandAsync(action.Command, log, ct);
+                        break;
+                    default:
+                        throw new InvalidOperationException(L10n.T("tweak.log.unknownType", action.Type));
+                }
+                applied++;
             }
         }
+        catch
+        {
+            if (applied > 0)
+                log?.Report(L10n.T("tweak.log.partial", tweak.Name, applied, actions.Count));
+            throw;
+        }
+
         _applied.Add(tweak.Id);
         SaveJson(_stateFile, _applied);
     }
 
-    public async Task UndoAsync(Tweak tweak, IProgress<string>? log)
+    public async Task UndoAsync(Tweak tweak, IProgress<string>? log, CancellationToken ct = default)
     {
         EnsureSupported(tweak);
         var actions = ActionsForBuild(tweak, CurrentBuild).ToList();
@@ -150,9 +169,10 @@ public sealed class TweakService
         }
         foreach (var action in actions.Where(a => a.Type == "command"))
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(action.UndoCommand))
                 throw new InvalidOperationException(L10n.T("tweak.log.undoMissing", tweak.Id, action.Command));
-            await RunCommandAsync(action.UndoCommand, log);
+            await RunCommandAsync(action.UndoCommand, log, ct);
         }
         originals.Remove(tweak.Id);
         SaveJson(_originalsFile, originals);
@@ -251,12 +271,13 @@ public sealed class TweakService
             throw new InvalidOperationException(L10n.T("tweaks.status.unsupported"));
     }
 
-    private static async Task RunCommandAsync(string command, IProgress<string>? log)
+    private static async Task RunCommandAsync(string command, IProgress<string>? log, CancellationToken ct = default)
     {
         log?.Report(L10n.T("tweak.log.command", command));
         var result = await ProcessRunner.RunAsync(
             "cmd.exe",
             new[] { "/c", command },
+            ct,
             onLine: log is null ? null : log.Report,
             errorPrefix: "  [!] ",
             linePrefix: "  ");
@@ -316,9 +337,24 @@ public sealed class TweakService
         return create ? hive.CreateSubKey(sub, writable: true) : hive.OpenSubKey(sub, writable);
     }
 
-    private static T ReadJson<T>(string file) where T : new() => File.Exists(file)
-        ? JsonSerializer.Deserialize<T>(File.ReadAllText(file), Json.Options) ?? throw new InvalidDataException(L10n.T("tweak.err.invalidSnapshot"))
-        : new T();
+    /// <summary>
+    /// Читает JSON-файл состояния. Повреждённый файл раньше ронял применение твика
+    /// необработанным исключением: теперь он считается пустым, а проблема пишется в журнал.
+    /// </summary>
+    private static T ReadJson<T>(string file) where T : new()
+    {
+        if (!File.Exists(file)) return new T();
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(file), Json.Options)
+                   ?? new T();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException)
+        {
+            LogService.Log(L10n.T("tweak.err.stateRead", Path.GetFileName(file), ex.Message));
+            return new T();
+        }
+    }
 
     private static void SaveJson<T>(string file, T value)
     {

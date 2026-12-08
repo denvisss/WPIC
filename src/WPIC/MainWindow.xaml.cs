@@ -34,19 +34,86 @@ public partial class MainWindow : Window
         LogService.Log(L10n.T("main.log.configDir", ConfigService.ConfigDirectory));
         LogService.Log(L10n.T("main.log.dataDir", LogService.DataDirectory));
         SourceInitialized += (_, _) => ThemeService.ApplyTitleBar(this, ThemeService.Resolved == ThemeService.Dark);
-        UpdateService.PendingChanged += () =>
-        {
-            if (Dispatcher.HasShutdownFinished) return;
-            Dispatcher.BeginInvoke(() =>
-                DotUpdate.Visibility = UpdateService.Pending != null ? Visibility.Visible : Visibility.Collapsed);
-        };
+        UpdateService.PendingChanged += OnPendingChanged;
+        Closed += OnClosed;
         Loaded += async (_, _) =>
         {
             UpdateService.CleanupOldPortable();
             // проверка обновлений только при запуске; результат — красная точка на «Настройках»
             await UpdateService.CheckAsync();
             await RefreshEnvironmentAsync();
+            if (AppArgs.AutoRun) await RunAutoAsync();
         };
+    }
+
+    // ---------- автоматический прогон по профилю ----------
+
+    /// <summary>
+    /// Прогон по профилю: WPIC.exe --profile=office.json [--dry-run].
+    /// В обычном режиме применяет набор, в --dry-run только показывает план.
+    /// </summary>
+    private async Task RunAutoAsync()
+    {
+        var path = AppArgs.ProfilePath!;
+        try
+        {
+            LogService.Log(L10n.T("autorun.started", Path.GetFileName(path)));
+            var plan = await AutoRunService.BuildPlanAsync(path);
+
+            if (AppArgs.DryRun)
+            {
+                var text = L10n.T("autorun.dryRun") + "\n\n" + plan.Describe();
+                LogService.Log(text);
+                ThemedMessageBox.Show(text, L10n.T("autorun.title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information, this);
+                return;
+            }
+
+            if (plan.IsEmpty)
+            {
+                var empty = L10n.T("autorun.empty") + "\n\n" + plan.Describe();
+                LogService.Log(empty);
+                ThemedMessageBox.Show(empty, L10n.T("autorun.title"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning, this);
+                return;
+            }
+
+            var confirm = ThemedMessageBox.Show(L10n.T("autorun.confirm", plan.Apps.Count, plan.Tweaks.Count) +
+                                                 "\n\n" + plan.Describe(),
+                L10n.T("autorun.title"), MessageBoxButton.YesNo, MessageBoxImage.Question, this);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            var progress = new Progress<string>(LogService.Log);
+            var ok = await AutoRunService.ExecuteAsync(plan, progress);
+            var done = ok ? L10n.T("autorun.done") : L10n.T("autorun.doneWithErrors");
+            LogService.Log(done);
+            ThemedMessageBox.Show(done, L10n.T("autorun.title"), MessageBoxButton.OK,
+                ok ? MessageBoxImage.Information : MessageBoxImage.Warning, this);
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(L10n.T("autorun.failed", ex.Message));
+            ThemedMessageBox.Show(L10n.T("autorun.failed", ex.Message), L10n.T("autorun.title"),
+                MessageBoxButton.OK, MessageBoxImage.Error, this);
+        }
+    }
+
+    private void OnPendingChanged()
+    {
+        if (Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() =>
+            DotUpdate.Visibility = UpdateService.Pending != null ? Visibility.Visible : Visibility.Collapsed);
+    }
+
+    /// <summary>
+    /// Отписка от статических событий и остановка таймера: иначе LogService и UpdateService
+    /// держали окно в памяти до конца работы программы.
+    /// </summary>
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        LogService.EntryAdded -= OnLogEntry;
+        UpdateService.PendingChanged -= OnPendingChanged;
+        _logFlushTimer.Stop();
     }
 
     // ---------- панель окружения ----------
@@ -202,8 +269,11 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    private void SaveProfile()
+    private async void SaveProfile()
     {
+        // Каталог читается в фоне: без ожидания профиль сохранился бы пустым.
+        await TabApps.EnsureReadyAsync();
+
         Directory.CreateDirectory(ProfileService.DefaultDirectory);
         var dialog = new SaveFileDialog
         {

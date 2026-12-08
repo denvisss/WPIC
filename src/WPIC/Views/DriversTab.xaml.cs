@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -14,6 +15,8 @@ public partial class DriversTab : UserControl
     private bool _netBusy;
     private bool _loadingPack;
     private bool _backupBusy;
+    private bool _loaded;
+    private readonly IDisposable _languageSubscription;
 
     private sealed class NetDeviceVm : ObservableObject
     {
@@ -28,14 +31,20 @@ public partial class DriversTab : UserControl
         InitializeComponent();
         Loaded += async (_, _) =>
         {
+            // Loaded срабатывает при каждом возврате на вкладку: без флага
+            // каждый раз заново сканировались бы диски и опрашивались устройства.
+            if (_loaded) return;
+            _loaded = true;
             await RefreshPackAsync();
             await DetectProblemsAsync();
         };
-        L10n.Instance.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(async () =>
-        {
-            TxtPackStatus.Text = PackStatus();
-            if (!_netBusy) await DetectProblemsAsync();
-        });
+        _languageSubscription = L10n.SubscribeLanguageChanged(this, OnLanguageChanged);
+    }
+
+    private void OnLanguageChanged()
+    {
+        TxtPackStatus.Text = PackStatus();
+        if (!_netBusy) _ = DetectProblemsAsync();
     }
 
     /// <summary>При открытии вкладки сама показывает сетевые карты и Wi-Fi без драйвера.</summary>

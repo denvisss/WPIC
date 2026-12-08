@@ -10,7 +10,7 @@
 [![Downloads](https://img.shields.io/github/downloads/denvisss/WPIC/total?label=downloads)](https://github.com/denvisss/WPIC/releases)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](#-building-from-source)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white)](#-requirements)
-[![Tests](https://img.shields.io/badge/tests-244%20passing-2ea44f)](#-verification)
+[![Tests](https://img.shields.io/badge/tests-273%20passing-2ea44f)](#-verification)
 [![UI languages](https://img.shields.io/badge/UI-EN%20%7C%20RU-informational)](#)
 
 **English** · [Русский](#-русский)
@@ -82,7 +82,15 @@ A pack folder (or any file inside it) can be **drag & drop**ped onto the window.
 Tweak actions: `registry` (original value and its real type are saved automatically), `systemParameter` (`animations`, `stickyKeysHotkey`, `filterKeysHotkey`) and `command` (cmd command with `undoCommand`). `minBuild`/`maxBuild` and `editions` limit applicability.
 
 `configs/bloat.json` holds the built-in app catalog: `{"apps": [{"id": "Microsoft.BingNews", "tier": "safe", "category": "news"}], "presets": [{"key": "news", "ids": [...]}]}`. `tier` is `safe`, `optional` or `unsafe`; an `unsafe` entry needs a `note` explaining what breaks. The file is editable next to the exe and embedded as a fallback.
-**Setup profiles** are stored in `%LOCALAPPDATA%\WPIC\profiles\` by default: `{"name": "...", "apps": ["firefox", "vlc"], "tweaks": ["show-file-extensions"]}`. Use the *Profile* button in the header to save or load one; unknown identifiers are ignored on load.
+
+**Automatic run** — apply a profile from the command line, without touching the UI:
+
+```
+WindowsPostInstallClient.exe --profile=office.json          # apply the profile
+WindowsPostInstallClient.exe --profile=office.json --dry-run # show the plan only
+```
+
+The plan lists the apps and tweaks that will change, so an unfamiliar machine can be checked before anything is applied.**Setup profiles** are stored in `%LOCALAPPDATA%\WPIC\profiles\` by default: `{"name": "...", "apps": ["firefox", "vlc"], "tweaks": ["show-file-extensions"]}`. Use the *Profile* button in the header to save or load one; unknown identifiers are ignored on load.
 
 ## 🔨 Building from source
 
@@ -108,7 +116,7 @@ dotnet test tests\WPIC.Tests\WPIC.Tests.csproj
 
 ## ✅ Verification
 
-244 xUnit tests (catalog contract, winget parsing, tweak engine, driver index, localization) plus offscreen WPF harnesses that drive the real views: catalog rendering and batch install, tweak expanders/select-all/apply/undo on an isolated registry key, winget banner states, pack drag & drop and index-in-archive loading, driver export progress panel states.
+273 xUnit tests (catalog contract, winget parsing, tweak engine, driver index, localization) plus six offscreen WPF harnesses that drive the real views: catalog rendering and batch install, tweak expanders/select-all/apply/undo on an isolated registry key, winget banner states, pack drag & drop and index-in-archive loading, driver export progress panel states, bloat removal tiers and the system health panel. Run them all with `pwsh -File build\verification\run-harnesses.ps1`.
 
 ## 📜 License
 
@@ -187,7 +195,15 @@ Windows 10 (1809+) / 11 x64, права администратора; .NET вс�
 Действия твиков: `registry` (исходное значение и тип сохраняются автоматически), `systemParameter` (`animations`, `stickyKeysHotkey`, `filterKeysHotkey`), `command` (команда cmd с `undoCommand`). `minBuild`/`maxBuild` и `editions` ограничивают применимость.
 
 `configs/bloat.json` — каталог встроенных приложений: `{"apps": [{"id": "Microsoft.BingNews", "tier": "safe", "category": "news"}], "presets": [{"key": "news", "ids": [...]}]}`. `tier` — `safe`, `optional` или `unsafe`; у записи `unsafe` обязателен `note` с объяснением, что сломается. Файл можно править рядом с exe, встроенная копия используется как запасная.
-**Профили настройки** по умолчанию лежат в `%LOCALAPPDATA%\WPIC\profiles\`: `{"name": "...", "apps": ["firefox", "vlc"], "tweaks": ["show-file-extensions"]}`. Сохранить и загрузить профиль можно кнопкой «Профиль» в шапке; неизвестные идентификаторы при загрузке игнорируются.
+
+**Автоматический прогон** — применить профиль из командной строки, не трогая интерфейс:
+
+```
+WindowsPostInstallClient.exe --profile=office.json          # применить профиль
+WindowsPostInstallClient.exe --profile=office.json --dry-run # только показать план
+```
+
+План перечисляет приложения и твики, которые изменятся, — на незнакомой машине можно сначала посмотреть, а потом применять.**Профили настройки** по умолчанию лежат в `%LOCALAPPDATA%\WPIC\profiles\`: `{"name": "...", "apps": ["firefox", "vlc"], "tweaks": ["show-file-extensions"]}`. Сохранить и загрузить профиль можно кнопкой «Профиль» в шапке; неизвестные идентификаторы при загрузке игнорируются.
 
 ## 🔨 Сборка
 
@@ -213,7 +229,7 @@ dotnet test tests\WPIC.Tests\WPIC.Tests.csproj
 
 ## ✅ Проверка
 
-244 тестов xUnit (контракт каталога, парсинг winget, движок твиков, индекс драйверов, локализация) плюс офскрин-харнесы на реальных вкладках: каталог и пакетная установка, категории-раскрывашки твиков, «выбрать все», применение/откат на изолированном ключе реестра, баннер winget, drag & drop пака, чтение индекса из архива и состояния панели прогресса экспорта драйверов.
+273 тестов xUnit (контракт каталога, парсинг winget, движок твиков, индекс драйверов, локализация) плюс шесть офскрин-харнесов на реальных вкладках: каталог и пакетная установка, категории-раскрывашки твиков, «выбрать все», применение/откат на изолированном ключе реестра, баннер winget, drag & drop пака, чтение индекса из архива, состояния панели прогресса экспорта драйверов, уровни риска удаления встроенных приложений и панель состояния системы. Запуск всех: `pwsh -File build\verification\run-harnesses.ps1`.
 
 ## 📜 Лицензия
 

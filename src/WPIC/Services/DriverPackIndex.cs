@@ -107,8 +107,10 @@ public sealed class DriverPackIndex
         var external = Path.Combine(dir, "index.tsv");
         var index = new DriverPackIndex();
         var added = 0;
+        // Файл читается асинхронно: синхронный File.ReadLines внутри async-метода
+        // блокировал поток вызова (в том числе UI-поток) на всё время разбора.
         IEnumerable<string> lines = File.Exists(external)
-            ? File.ReadLines(external)
+            ? await ReadLinesAsync(external, ct)
             : await ReadEntryLinesAsync(sevenZip, new[] { "e", "-y", "-so", archive, "index.tsv" }, null, ct);
         foreach (var line in lines)
         {
@@ -152,6 +154,24 @@ public sealed class DriverPackIndex
         return index;
     }
 
+    /// <summary>Читает строки файла асинхронно.</summary>
+    private static async Task<List<string>> ReadLinesAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            var text = await File.ReadAllTextAsync(path, ct);
+            return text.Split('\n')
+                .Select(l => l.TrimEnd('\r'))
+                .Where(l => l.Length > 0)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogService.Log(L10n.T("drivers.offline.indexReadFailed", Path.GetFileName(path), ex.Message));
+            return new List<string>();
+        }
+    }
+
     /// <summary>DIA-индекс внешнего пака хранится как 7z-сжатый TSV; при неудаче читается как обычный текст.</summary>
     private static async Task<List<string>> ReadIndexLinesAsync(string sevenZip, string dia, CancellationToken ct) =>
         await ReadEntryLinesAsync(sevenZip, new[] { "e", "-y", "-so", dia }, dia, ct);
@@ -162,15 +182,11 @@ public sealed class DriverPackIndex
             sevenZip, args, ct, encoding: System.Text.Encoding.UTF8);
         if (result.ExitCode == 0 && result.StandardOutput.Length > 0)
             return result.Lines.Where(l => l.Length > 0).ToList();
+
+        // Чтение индекса не удалось — раньше это выглядело как «драйверов не найдено».
+        LogService.Log(L10n.T("drivers.offline.indexReadFailed",
+            Path.GetFileName(fallbackFile ?? args.Length.ToString()), result.ErrorOutput.Trim()));
         if (fallbackFile == null) return new List<string>();
-        try
-        {
-            var text = await File.ReadAllTextAsync(fallbackFile, ct);
-            return text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).ToList();
-        }
-        catch
-        {
-            return new List<string>();
-        }
+        return await ReadLinesAsync(fallbackFile, ct);
     }
 }

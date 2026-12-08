@@ -176,50 +176,83 @@ public static class UpdateService
         });
     }
 
+    /// <summary>
+    /// Скрипт подмены exe для portable-режима.
+    /// Выполняется в PowerShell через -EncodedCommand (UTF-16LE): путь с не-ASCII
+    /// символами (например, кириллица в имени пользователя) cmd.exe в ASCII-кодировке
+    /// испортил — файл перемещался как «C:\Users\?????\…» и обновление не применялось.
+    /// $args[0] — текущий exe, $args[1] — новый.
+    /// </summary>
     public static string BuildPortableSwapScript(string newExe, string currentExe)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("@echo off");
-        sb.AppendLine(":wait");
-        sb.AppendLine($"move /y \"{currentExe}\" \"{currentExe}.old\" >nul 2>&1");
-        sb.AppendLine("if errorlevel 1 (");
-        sb.AppendLine("    timeout /t 1 /nobreak >nul");
-        sb.AppendLine("    goto wait");
-        sb.AppendLine(")");
-        sb.AppendLine($"move /y \"{newExe}\" \"{currentExe}\" >nul");
-        sb.AppendLine($"start \"\" \"{currentExe}\"");
-        sb.AppendLine("(goto) 2>nul & del \"%~f0\"");
+        sb.AppendLine("$ErrorActionPreference = 'Stop'");
+        sb.AppendLine("$old = $args[0]; $new = $args[1]");
+        sb.AppendLine("$log = $old + '.swap.log'");
+        sb.AppendLine("function Fail($why, $err) {");
+        sb.AppendLine("    [IO.File]::WriteAllText($log, $why + ': ' + $err); exit 1");
+        sb.AppendLine("}");
+        sb.AppendLine("# exe ещё запущен — файл занят, ждём освобождения (переименование разрешено)");
+        sb.AppendLine("for ($i = 0; $i -lt 120; $i++) {");
+        sb.AppendLine("    try { Move-Item -LiteralPath $old -Destination ($old + '.old') -Force -ErrorAction Stop; break }");
+        sb.AppendLine("    catch { if ($i -eq 119) { Fail 'move-old' $_.Exception.Message }; Start-Sleep -Milliseconds 500 }");
+        sb.AppendLine("}");
+        sb.AppendLine("try { Move-Item -LiteralPath $new -Destination $old -Force -ErrorAction Stop }");
+        sb.AppendLine("catch { Fail 'move-new' $_.Exception.Message }");
+        sb.AppendLine("try { Start-Process -FilePath $old } catch { Fail 'start' $_.Exception.Message }");
+        sb.AppendLine("exit 0");
         return sb.ToString();
     }
 
-    /// <summary>Portable: скрипт подмены exe стартует после закрытия программы.</summary>
+    /// <summary>Portable: подмена exe запускается после выхода программы.</summary>
     public static void LaunchPortableSwap(string newExe)
     {
         var currentExe = Environment.ProcessPath
             ?? throw new InvalidOperationException(L10n.T("update.err.processPath"));
         var dir = Path.Combine(Path.GetTempPath(), "WPIC-update");
         Directory.CreateDirectory(dir);
-        var script = Path.Combine(dir, "swap.cmd");
-        File.WriteAllText(script, BuildPortableSwapScript(newExe, currentExe), Encoding.ASCII);
-        Process.Start(new ProcessStartInfo("cmd.exe")
+
+        var script = BuildPortableSwapScript(newExe, currentExe);
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        var psi = new ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
         {
-            Arguments = $"/c \"\"{script}\"\"",
             CreateNoWindow = true,
             UseShellExecute = false
-        });
+        };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded, currentExe, newExe })
+            psi.ArgumentList.Add(argument);
+        Process.Start(psi);
     }
 
-    /// <summary>Удаление старого exe после portable-обновления (вызывается при запуске).</summary>
+    /// <summary>
+    /// Удаление старого exe после portable-обновления (вызывается при запуске).
+    /// Если прошлая подмена сорвалась, рядом лежит swap.log — читаем его в журнал.
+    /// </summary>
     public static void CleanupOldPortable()
     {
+        var path = Environment.ProcessPath ?? "";
         try
         {
-            var old = (Environment.ProcessPath ?? "") + ".old";
+            var old = path + ".old";
             if (File.Exists(old)) File.Delete(old);
         }
         catch
         {
             // файл может быть ещё занят; попробуем при следующем запуске
+        }
+
+        try
+        {
+            var report = path + ".swap.log";
+            if (!File.Exists(report)) return;
+            var text = File.ReadAllText(report).Trim();
+            File.Delete(report);
+            if (text.Length > 0) LogService.Log(L10n.T("update.err.swapFailed", text));
+        }
+        catch
+        {
+            // отчёт о сбое не критичен
         }
     }
 

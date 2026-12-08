@@ -31,6 +31,7 @@ public static class TableParser
     {
         var rows = new List<WingetTableRow>();
         var headerPassed = false;
+        var skipped = 0;
 
         foreach (var raw in lines)
         {
@@ -56,7 +57,13 @@ public static class TableParser
                 idIndex = i;
                 break;
             }
-            if (idIndex < 0) continue; // итоговые строки и мусор
+            if (idIndex < 0)
+            {
+                // строка не разобрана: раньше она просто исчезала, и пакет выглядел
+                // «не установленным». Считаем такие строки и сообщаем в журнал.
+                skipped++;
+                continue;
+            }
 
             var row = new WingetTableRow
             {
@@ -88,6 +95,10 @@ public static class TableParser
 
             rows.Add(row);
         }
+
+        if (skipped > 0)
+            LogService.Log(L10n.T("winget.log.tableSkipped", skipped));
+
         return rows;
     }
 

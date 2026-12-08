@@ -9,6 +9,7 @@ namespace WPIC.Views;
 public partial class HealthTab : UserControl
 {
     private bool _busy;
+    private readonly IDisposable _languageSubscription;
 
     public HealthTab()
     {
@@ -18,9 +19,9 @@ public partial class HealthTab : UserControl
             if (ItemsChecks.ItemsSource != null) return;
             await RefreshAsync();
         };
-        L10n.Instance.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(async () =>
+        _languageSubscription = L10n.SubscribeLanguageChanged(this, () =>
         {
-            if (!_busy && ItemsChecks.ItemsSource != null) await RefreshAsync();
+            if (!_busy && ItemsChecks.ItemsSource != null) _ = RefreshAsync();
         });
     }
 

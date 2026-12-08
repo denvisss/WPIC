@@ -208,6 +208,85 @@ public class LocalizationKeyTests
         Assert.True(missing.Count == 0, "ключи есть только в ru: " + string.Join(", ", missing));
     }
 
+    /// <summary>
+    /// Динамические ключи: строятся в коде по префиксу или по условию.
+    /// Их нельзя найти простым поиском, поэтому они перечислены явно.
+    /// </summary>
+    private static readonly string[] DynamicPrefixes =
+    {
+        "apps.cat.", "tweak.cat.", "bloat.cat.", "bloat.preset.",
+        "drivers.code.", "tweaks.risk.", "tweak."
+    };
+
+    /// <summary>Ключи, собираемые в коде выражением (условие ? "a" : "b").</summary>
+    private static readonly string[] ConditionalKeys =
+    {
+        "tweaks.status.appliedByLog", "tweaks.status.notApplied",
+        "drivers.offline.needPack", "drivers.offline.ready", "drivers.offline.noMatch",
+        "drivers.offline.matching", "drivers.offline.installing",
+        "drivers.offline.reboot", "drivers.offline.done", "drivers.offline.failed",
+        "drivers.offline.packMissing", "drivers.offline.packMissingPortable",
+        "drivers.offline.packInvalid", "drivers.offline.packFound",
+        "drivers.backup.restoreDone", "drivers.backup.restoreFailed",
+        "health.activation.title", "health.disk.title", "health.reboot.title",
+        "health.dotnet.title", "health.devices.title",
+        "health.dotnet.desktopOk", "health.dotnet.desktopMissing"
+    };
+
+    [Fact]
+    public void EveryKey_IsUsedSomewhere()
+    {
+        var used = CollectUsedKeys();
+        var ru = Read("ru").Keys.ToList();
+
+        var unused = ru.Where(k => !used.Contains(k) && !ConditionalKeys.Contains(k)).ToList();
+        // tweak.* — переводы конкретных твиков, подставляются по шаблону
+        unused = unused.Where(k => !DynamicPrefixes.Any(p => k.StartsWith(p))).ToList();
+
+        Assert.True(unused.Count == 0, "ключи локализации не используются: " + string.Join(", ", unused));
+    }
+
+    [Fact]
+    public void EveryConditionalKey_Exists()
+    {
+        var ru = Read("ru");
+        var en = Read("en");
+        foreach (var key in ConditionalKeys)
+        {
+            Assert.True(ru.ContainsKey(key), "нет в ru: " + key);
+            Assert.True(en.ContainsKey(key), "нет в en: " + key);
+        }
+    }
+
+    /// <summary>Ключи, встречающиеся в исходниках как строковые аргументы L10n.T.</summary>
+    private static HashSet<string> CollectUsedKeys()
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        // tests/WPIC.Tests/bin/Debug/net8.0-windows → корень репозитория
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/WPIC"));
+        if (!Directory.Exists(root)) return used;
+
+        foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories))
+        {
+            if (!file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) &&
+                !file.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)) continue;
+            if (file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") ||
+                file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")) continue;
+
+            var text = File.ReadAllText(file);
+            foreach (System.Text.RegularExpressions.Match m in
+                     System.Text.RegularExpressions.Regex.Matches(text, @"L10n\.T\(\s*""([^""]+)"""))
+                used.Add(m.Groups[1].Value);
+            foreach (System.Text.RegularExpressions.Match m in
+                     System.Text.RegularExpressions.Regex.Matches(text, @"\{loc:L10n\s+([a-zA-Z0-9_.]+)\}"))
+                used.Add(m.Groups[1].Value);
+            foreach (System.Text.RegularExpressions.Match m in
+                     System.Text.RegularExpressions.Regex.Matches(text, """([a-zA-Z0-9_.]+)"""))
+                used.Add(m.Groups[1].Value);
+        }
+        return used;
+    }
+
     [Theory]
     [InlineData("main.profile")]
     [InlineData("profile.save")]
@@ -221,6 +300,11 @@ public class LocalizationKeyTests
     [InlineData("apps.catalog.filterHint")]
     [InlineData("tweaks.filterHint")]
     [InlineData("tweaks.signOut.summary")]
+    [InlineData("autorun.title")]
+    [InlineData("autorun.dryRun")]
+    [InlineData("update.err.swapFailed")]
+    [InlineData("proc.err.timeout")]
+    [InlineData("l10n.formatError")]
     public void FeatureKeys_ExistInBothLanguages(string key)
     {
         Assert.True(Read("ru").ContainsKey(key), "нет в ru: " + key);

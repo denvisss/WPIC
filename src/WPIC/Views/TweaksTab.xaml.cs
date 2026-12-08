@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -33,16 +34,13 @@ public partial class TweaksTab : UserControl
     private readonly TweakService _service = new(LogService.DataDirectory);
     private Task? _catalogTask;
     private string[]? _pendingTweakSelection;
+    private readonly IDisposable _languageSubscription;
+    private DispatcherTimer? _groupsRebuildTimer;
 
     public TweaksTab()
     {
         InitializeComponent();
-        L10n.Instance.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(async () =>
-        {
-            foreach (var item in _items) item.RefreshLanguage();
-            BuildGroups();
-            if (!_busy) await RefreshStatusesAsync();
-        });
+        _languageSubscription = L10n.SubscribeLanguageChanged(this, ApplyLanguage);
         // Каталог читается сразу: профиль можно загрузить, не открывая вкладку,
         // и тогда сохранение не запишет пустой список твиков.
         _ = EnsureCatalogAsync();
@@ -55,6 +53,14 @@ public partial class TweaksTab : UserControl
     }
 
     private Task EnsureCatalogAsync() => _catalogTask ??= LoadCatalogAsync();
+
+    /// <summary>Перерисовывает твики и статусы при смене языка интерфейса.</summary>
+    private void ApplyLanguage()
+    {
+        foreach (var item in _items) item.RefreshLanguage();
+        BuildGroups();
+        if (!_busy) _ = RefreshStatusesAsync();
+    }
 
     private async Task LoadCatalogAsync()
     {
@@ -139,7 +145,23 @@ public partial class TweaksTab : UserControl
     {
         TxtTweakFilterHint.Visibility =
             string.IsNullOrEmpty(TxtTweakFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
-        BuildGroups();
+        ScheduleGroupsRebuild();
+    }
+
+    /// <summary>Перестроение групп откладывается: иначе ввод пересоздавал дерево на каждый символ.</summary>
+    private void ScheduleGroupsRebuild()
+    {
+        if (_groupsRebuildTimer == null)
+        {
+            _groupsRebuildTimer = new DispatcherTimer(
+                TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) =>
+                {
+                    _groupsRebuildTimer?.Stop();
+                    BuildGroups();
+                }, Dispatcher);
+        }
+        _groupsRebuildTimer.Stop();
+        _groupsRebuildTimer.Start();
     }
 
     // ---------- профиль ----------

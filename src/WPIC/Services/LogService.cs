@@ -1,15 +1,21 @@
+using System.Collections.Concurrent;
 using System.IO;
 
 namespace WPIC.Services;
 
-/// <summary>Единый журнал: окно «Журнал» + файл на диске.</summary>
+/// <summary>
+/// Единый журнал: окно «Журнал» + файл на диске.
+/// Файловая запись идёт в отдельном потоке: раньше она выполнялась на UI-потоке
+/// (Progress&lt;T&gt; доставляет строки именно туда), и каждая запись была
+/// файловым I/O в кадре отрисовки.
+/// </summary>
 public static class LogService
 {
     public static event Action<string>? EntryAdded;
 
     public static string DataDirectory { get; } = EnsureDataDirectory();
 
-    /// <summary>Папка данных переименована вместе с приложением; старая %LOCALAPPDATA%\WIC переносится один раз.</summary>
+    /// <summary>Папка журналов переименована вместе с приложением; старая %LOCALAPPDATA%\WIC переносится один раз.</summary>
     private static string EnsureDataDirectory()
     {
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -36,24 +42,47 @@ public static class LogService
 
     private static bool _retentionApplied;
 
+    /// <summary>Очередь строк на запись в файл.</summary>
+    private static readonly BlockingCollection<string> Pending = new();
+
+    static LogService()
+    {
+        var writer = new Thread(WriteLoop)
+        {
+            IsBackground = true,
+            Name = "WPIC log writer"
+        };
+        writer.Start();
+    }
+
     public static void Log(string message)
     {
         var line = $"{DateTime.Now:HH:mm:ss}  {message}";
         EntryAdded?.Invoke(line);
-        try
+        // В очередь, а не в файл: вызывающий поток не ждёт диск.
+        if (!Pending.IsAddingCompleted) Pending.Add(line);
+    }
+
+    /// <summary>Писатель очереди: единственный поток, который трогает файлы журнала.</summary>
+    private static void WriteLoop()
+    {
+        foreach (var line in Pending.GetConsumingEnumerable())
         {
-            Directory.CreateDirectory(LogDirectory);
-            lock (FileLock)
+            try
             {
-                ApplyRetention();
-                File.AppendAllText(
-                    Path.Combine(LogDirectory, $"log-{DateTime.Now:yyyy-MM-dd}.txt"),
-                    line + Environment.NewLine);
+                Directory.CreateDirectory(LogDirectory);
+                lock (FileLock)
+                {
+                    ApplyRetention();
+                    File.AppendAllText(
+                        Path.Combine(LogDirectory, $"log-{DateTime.Now:yyyy-MM-dd}.txt"),
+                        line + Environment.NewLine);
+                }
             }
-        }
-        catch
-        {
-            // журнал не должен ломать работу приложения
+            catch
+            {
+                // журнал не должен ломать работу приложения
+            }
         }
     }
 

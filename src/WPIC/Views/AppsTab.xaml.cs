@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -40,6 +41,8 @@ public partial class AppsTab : UserControl
     private CancellationTokenSource? _searchCts;
 
     private readonly Progress<string> _progress;
+    private readonly IDisposable _languageSubscription;
+    private DispatcherTimer? _catalogRebuildTimer;
 
     public AppsTab()
     {
@@ -47,21 +50,7 @@ public partial class AppsTab : UserControl
         _progress = new Progress<string>(LogService.Log);
         TxtSearch.TextChanged += (_, _) =>
             TxtSearchHint.Visibility = string.IsNullOrEmpty(TxtSearch.Text) ? Visibility.Visible : Visibility.Collapsed;
-        L10n.Instance.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (_catalog == null) return;
-            BuildCatalog();
-            foreach (var item in _items)
-            {
-                item.Status = item.Installed ? L10n.T("apps.state.installed") : L10n.T("apps.state.notInstalled");
-                item.RefreshLocalization();
-            }
-            UpdateCatalogSelectionCount();
-            if (_updatesChecked)
-                TxtUpdatesHeader.Text = _upgrades.Count > 0
-                    ? $"{L10n.T("apps.tab.updates")} ({_upgrades.Count})"
-                    : L10n.T("apps.tab.updates");
-        });
+        _languageSubscription = L10n.SubscribeLanguageChanged(this, ApplyLanguage);
         Loaded += async (_, _) =>
         {
             if (_loaded) return;
@@ -92,6 +81,23 @@ public partial class AppsTab : UserControl
     }
 
     // ---------- каталог ----------
+
+    /// <summary>Перерисовывает каталог и подписи при смене языка интерфейса.</summary>
+    private void ApplyLanguage()
+    {
+        if (_catalog == null) return;
+        BuildCatalog();
+        foreach (var item in _items)
+        {
+            item.Status = item.Installed ? L10n.T("apps.state.installed") : L10n.T("apps.state.notInstalled");
+            item.RefreshLocalization();
+        }
+        UpdateCatalogSelectionCount();
+        if (_updatesChecked)
+            TxtUpdatesHeader.Text = _upgrades.Count > 0
+                ? $"{L10n.T("apps.tab.updates")} ({_upgrades.Count})"
+                : L10n.T("apps.tab.updates");
+    }
 
     private async Task EnsureCatalogAsync() => await (_catalogTask ??= LoadCatalogDataAsync());
 
@@ -211,10 +217,39 @@ public partial class AppsTab : UserControl
     {
         TxtCatalogFilterHint.Visibility =
             string.IsNullOrEmpty(TxtCatalogFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
-        BuildCatalog();
+        ScheduleCatalogRebuild();
+    }
+
+    /// <summary>
+    /// Перестроение каталога откладывается на паузу после ввода: раньше дерево
+    /// пересоздавалось на каждый символ, из-за чего ввод подтормаживал
+    /// и терялась позиция прокрутки.
+    /// </summary>
+    private void ScheduleCatalogRebuild()
+    {
+        if (_catalogRebuildTimer == null)
+        {
+            _catalogRebuildTimer = new DispatcherTimer(
+                TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) =>
+                {
+                    _catalogRebuildTimer?.Stop();
+                    BuildCatalog();
+                }, Dispatcher);
+        }
+        _catalogRebuildTimer.Stop();
+        _catalogRebuildTimer.Start();
     }
 
     // ---------- профиль ----------
+
+    /// <summary>Дожидается готовности каталога: без этого профиль сохранился бы пустым.</summary>
+    public async Task EnsureReadyAsync()
+    {
+        await EnsureCatalogAsync();
+        if (_catalog == null) return;
+        BuildCatalog();
+        UpdateCatalogSelectionCount();
+    }
 
     /// <summary>Идентификаторы отмеченных приложений — для сохранения профиля.</summary>
     public IReadOnlyList<string> SelectedAppIds =>
@@ -575,6 +610,9 @@ public partial class AppsTab : UserControl
 
         vm.CanInstall = false;
         vm.InstallText = L10n.T("apps.btn.installing");
+        // _busy раньше только проверялся, но не выставлялся: пакетная установка
+        // и поштучная шли одновременно, и winget отвечал «другая установка уже идёт».
+        _busy = true;
         try
         {
             var code = await WingetService.InstallByIdAsync(vm.Name, vm.Id, _progress);
@@ -594,6 +632,10 @@ public partial class AppsTab : UserControl
             vm.InstallText = L10n.T("apps.btn.retry");
             vm.CanInstall = true;
         }
+        finally
+        {
+            _busy = false;
+        }
         await RefreshStatusesAsync();
     }
 
@@ -607,6 +649,7 @@ public partial class AppsTab : UserControl
         if (!await EnsureWingetAsync()) return;
 
         vm.CanInstall = false;
+        _busy = true;
         try
         {
             var code = await WingetService.UninstallAsync(vm.Name, vm.Id, _progress);
@@ -623,9 +666,10 @@ public partial class AppsTab : UserControl
         }
         finally
         {
+            _busy = false;
             vm.CanInstall = true;
-            await RefreshStatusesAsync();
         }
+        await RefreshStatusesAsync();
     }
 
     // ---------- winget ----------

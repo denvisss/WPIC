@@ -23,6 +23,11 @@ public static class WingetService
             var version = lines.Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
             return (true, version);
         }
+        catch (OperationCanceledException)
+        {
+            // отмена — это не «winget недоступен»: различаем, чтобы не врать в интерфейсе
+            throw;
+        }
         catch
         {
             return (false, null);
@@ -91,7 +96,13 @@ public static class WingetService
 
     public static async Task<List<UpgradeEntry>> ListUpgradesAsync(CancellationToken ct = default)
     {
-        var (_, lines) = await RunAsync("upgrade --disable-interactivity", null, ct);
+        var (code, lines) = await RunAsync("upgrade --disable-interactivity", null, ct);
+        if (code != 0)
+        {
+            // Раньше код возврата игнорировался, и сбой winget выглядел как «обновлений нет».
+            LogService.Log(L10n.T("winget.log.upgradeListFailed", code));
+            return new List<UpgradeEntry>();
+        }
         return TableParser.Parse(lines)
             .Select(r => new UpgradeEntry { Name = r.Name, Id = r.Id, Version = r.Version, Available = r.Extra })
             .ToList();
@@ -112,62 +123,23 @@ public static class WingetService
 
     // ---------- метаданные пакета ----------
 
-    /// <summary>Описание, издатель и домашняя страница пакета (вывод `winget show`, заголовки локализованы).</summary>
+    /// <summary>
+    /// Описание, издатель и домашняя страница пакета (вывод `winget show`).
+    /// Разбор не зависит от языка системы: подписи winget локализованы, поэтому
+    /// используется структура вывода (см. WingetShowParser).
+    /// </summary>
     public static async Task<PackageDetails?> ShowDetailsAsync(string packageId, CancellationToken ct = default)
     {
-        var (_, lines) = await RunAsync($"show --id {Quote(packageId)} -e --disable-interactivity", null, ct);
-
-        var details = new PackageDetails();
-        var descBuffer = new StringBuilder();
-        var capturingDescription = false;
-
-        foreach (var line in lines)
+        var (code, lines) = await RunAsync($"show --id {Quote(packageId)} -e --disable-interactivity", null, ct);
+        if (code != 0)
         {
-            // строки с отступом — продолжение многострочного описания
-            if (line.Length > 0 && (line[0] == ' ' || line[0] == '\t'))
-            {
-                if (capturingDescription)
-                {
-                    var t = line.Trim();
-                    if (t.Length == 0) { capturingDescription = false; continue; }
-                    descBuffer.Append(descBuffer.Length > 0 ? " " : "").Append(t);
-                }
-                continue;
-            }
-
-            var m = Regex.Match(line, @"^(?<key>[\wА-Яа-яЁё\- ]+?):\s*(?<value>.*)$");
-            if (!m.Success)
-            {
-                capturingDescription = false;
-                continue;
-            }
-
-            var key = m.Groups["key"].Value.Trim();
-            var value = m.Groups["value"].Value.Trim();
-
-            if (key.Equals("Описание", StringComparison.OrdinalIgnoreCase) ||
-                key.Equals("Description", StringComparison.OrdinalIgnoreCase))
-            {
-                if (value.Length > 0) descBuffer.Append(value);
-                capturingDescription = value.Length == 0;
-            }
-            else
-            {
-                if (capturingDescription) capturingDescription = false;
-                if (key.StartsWith("Домашняя страница", StringComparison.OrdinalIgnoreCase) ||
-                    key.StartsWith("Homepage", StringComparison.OrdinalIgnoreCase))
-                {
-                    details.Homepage ??= value;
-                }
-                else if (key.Equals("Издатель", StringComparison.OrdinalIgnoreCase) ||
-                         key.Equals("Publisher", StringComparison.OrdinalIgnoreCase))
-                {
-                    details.Publisher ??= value;
-                }
-            }
+            LogService.Log(L10n.T("winget.log.showFailed", packageId, code));
+            return null;
         }
 
-        if (descBuffer.Length > 0) details.Description = descBuffer.ToString();
+        var details = WingetShowParser.Parse(lines);
+        if (details.Description == null && details.Homepage == null)
+            LogService.Log(L10n.T("winget.log.showEmpty", packageId));
         return details;
     }
 
@@ -212,7 +184,12 @@ public static class WingetService
         return (result.ExitCode, result.Lines);
     }
 
-    private static string Quote(string value) => "\"" + value.Replace("\"", "") + "\"";
+    /// <summary>
+    /// Оборачивает значение в кавычки для командной строки winget.
+    /// Кавычки внутри экранируются обратным слэшем: раньше они просто удалялись,
+    /// и идентификатор с кавычкой превращался в другой пакет.
+    /// </summary>
+    private static string Quote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     // ---------- установленные программы ----------
 
@@ -221,11 +198,20 @@ public static class WingetService
     {
         try
         {
-            var (_, lines) = await RunAsync("list --disable-interactivity", null, ct);
+            var (code, lines) = await RunAsync("list --disable-interactivity", null, ct);
+            if (code != 0)
+            {
+                LogService.Log(L10n.T("winget.log.listFailed", code));
+                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            }
             return TableParser.Parse(lines)
                 .Select(r => r.Id)
                 .Where(id => id.Length > 0)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {

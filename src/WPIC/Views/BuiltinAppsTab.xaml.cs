@@ -15,16 +15,12 @@ public partial class BuiltinAppsTab : UserControl
 
     /// <summary>Значение «все категории» в списке фильтра.</summary>
     private const string AllCategories = "*";
+    private readonly IDisposable _languageSubscription;
 
     public BuiltinAppsTab()
     {
         InitializeComponent();
-        L10n.Instance.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (!_loaded) return;
-            foreach (var item in _items) item.RefreshLanguage();
-            ApplyView();
-        });
+        _languageSubscription = L10n.SubscribeLanguageChanged(this, ApplyLanguage);
         Loaded += async (_, _) =>
         {
             if (_loaded) return;
@@ -32,6 +28,13 @@ public partial class BuiltinAppsTab : UserControl
             BuildControls();
             await LoadAsync();
         };
+    }
+
+    /// <summary>Обновляет подписи и группировку при смене языка интерфейса.</summary>
+    private void ApplyLanguage()
+    {
+        foreach (var item in _items) item.RefreshLanguage();
+        ApplyView();
     }
 
     /// <summary>Заполняет фильтр категорий и список пресетов один раз.</summary>

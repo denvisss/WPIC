@@ -54,6 +54,48 @@ public sealed class L10n : INotifyPropertyChanged
         InstanceField.PropertyChanged?.Invoke(InstanceField, new PropertyChangedEventArgs(null));
     }
 
+    /// <summary>
+    /// Подписка вкладки на смену языка со слабой ссылкой на элемент.
+    /// Раньше подписки делались напрямую и никогда не снимались: статический L10n
+    /// удерживал вкладки в памяти до конца работы программы.
+    /// </summary>
+    public static IDisposable SubscribeLanguageChanged(DependencyObject owner, Action onChanged)
+    {
+        var relay = new LanguageChangeRelay(owner, onChanged);
+        WeakEventManager<L10n, PropertyChangedEventArgs>.AddHandler(
+            InstanceField, nameof(PropertyChanged), relay.OnLanguageChanged);
+        return relay;
+    }
+
+    private sealed class LanguageChangeRelay : IDisposable
+    {
+        private readonly WeakReference<DependencyObject> _owner;
+        private readonly Action _onChanged;
+
+        public LanguageChangeRelay(DependencyObject owner, Action onChanged)
+        {
+            _owner = new WeakReference<DependencyObject>(owner);
+            _onChanged = onChanged;
+        }
+
+        public void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (!_owner.TryGetTarget(out var alive))
+            {
+                Dispose();
+                return;
+            }
+            var dispatcher = alive.Dispatcher;
+            if (dispatcher.HasShutdownFinished) return;
+            if (dispatcher.CheckAccess()) _onChanged();
+            else dispatcher.BeginInvoke(_onChanged);
+        }
+
+        public void Dispose() =>
+            WeakEventManager<L10n, PropertyChangedEventArgs>.RemoveHandler(
+                InstanceField, nameof(PropertyChanged), OnLanguageChanged);
+    }
+
     private static Dictionary<string, string>? LoadFile(string lang)
     {
         var text = TryReadFile(Path.Combine(ResourcesDir, $"strings.{lang}.json"))
@@ -96,7 +138,18 @@ public sealed class L10n : INotifyPropertyChanged
     public static string T(string key, params object?[] args)
     {
         var value = InstanceField[key];
-        return args.Length == 0 ? value : string.Format(CultureInfo.InvariantCulture, value, args);
+        if (args.Length == 0) return value;
+        try
+        {
+            return string.Format(CultureInfo.InvariantCulture, value, args);
+        }
+        catch (FormatException)
+        {
+            // В переводе не хватает плейсхолдера или их лишнее: раньше это роняло
+            // приложение в рантайме. Показываем текст как есть и пишем в журнал.
+            LogService.Log(L10n.T("l10n.formatError", key));
+            return value;
+        }
     }
 }
 

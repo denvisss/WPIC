@@ -1,10 +1,29 @@
-param([string]$Tag = 'v1.1.0', [string]$Title = 'WPIC 1.1.0', [string]$AssetFilter = 'WPIC_1.1.0-*')
+param(
+    [string]$Tag = '',
+    [string]$Title = '',
+    [string]$AssetFilter = '',
+    [string]$Repo = 'denvisss/WPIC'
+)
 # Creates the GitHub release and uploads all artifacts from build\release with their .sha256 sidecars.
 # The token is read from the git credential store and never printed.
+#
+# Версия по умолчанию берётся из csproj: запуск без аргументов не должен
+# переписывать релиз прошлой версии (раньше дефолт был зашит как v1.1.0).
 $ErrorActionPreference = 'Stop'
 $releaseDir = Join-Path $PSScriptRoot 'release'
 $notesPath = Join-Path $releaseDir 'notes.md'
 if (-not (Test-Path $notesPath)) { throw "Missing release notes: $notesPath" }
+
+$appProject = Join-Path (Split-Path $PSScriptRoot -Parent) 'src\WPIC\WPIC.csproj'
+$csproj = [xml](Get-Content $appProject -Raw)
+$appVersion = $csproj.Project.PropertyGroup.Version
+if (-not $Tag) { $Tag = "v$appVersion" }
+if (-not $Title) { $Title = "WPIC $appVersion" }
+if (-not $AssetFilter) { $AssetFilter = "WPIC_$appVersion-*" }
+
+$files = Get-ChildItem $releaseDir -File -Filter $AssetFilter | Sort-Object Name
+if ($files.Count -eq 0) { throw "No artifacts matching '$AssetFilter' in $releaseDir" }
+Write-Output ("RELEASE {0} -> {1} ({2} файлов)" -f $Tag, $Repo, $files.Count)
 
 $fill = 'protocol=https' + [Environment]::NewLine + 'host=github.com' + [Environment]::NewLine
 $token = $null
@@ -40,33 +59,42 @@ $bodyObject = @{
 }
 $body = $bodyObject | ConvertTo-Json
 
+$apiBase = "https://api.github.com/repos/$Repo"
+
 $existing = $null
 try {
-    $existing = Invoke-RestMethod -Method Get -Headers $headers -TimeoutSec 60 -Uri "https://api.github.com/repos/denvisss/WPIC/releases/tags/$Tag"
+    $existing = Invoke-RestMethod -Method Get -Headers $headers -TimeoutSec 60 -Uri "$apiBase/releases/tags/$Tag"
 } catch { }
 if ($existing -and $existing.id) {
     $releaseId = $existing.id
     Write-Output ("RELEASE existing id=" + $releaseId)
     $patch = @{ name = $Title; body = $bodyObject.body } | ConvertTo-Json
-    Invoke-RestMethod -Method Patch -Headers $headers -TimeoutSec 60 -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($patch)) -Uri ("https://api.github.com/repos/denvisss/WPIC/releases/" + $releaseId) | Out-Null
+    Invoke-RestMethod -Method Patch -Headers $headers -TimeoutSec 60 -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($patch)) -Uri ("$apiBase/releases/" + $releaseId) | Out-Null
     Write-Output 'RELEASE-NOTES synced'
 } else {
-    $release = Invoke-RestMethod -Method Post -Headers $headers -TimeoutSec 60 -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -Uri 'https://api.github.com/repos/denvisss/WPIC/releases'
+    $release = Invoke-RestMethod -Method Post -Headers $headers -TimeoutSec 60 -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -Uri "$apiBase/releases"
     $releaseId = $release.id
     Write-Output ("RELEASE created id=" + $releaseId + " tag=" + $release.tag_name)
 }
 
-$uploadBase = 'https://uploads.github.com/repos/denvisss/WPIC/releases/' + $releaseId + '/assets?name='
-$releaseNow = Invoke-RestMethod -Method Get -Headers $headers -TimeoutSec 60 -Uri "https://api.github.com/repos/denvisss/WPIC/releases/$releaseId"
+$uploadBase = "https://uploads.github.com/repos/$Repo/releases/" + $releaseId + '/assets?name='
+
+$releaseNow = Invoke-RestMethod -Method Get -Headers $headers -TimeoutSec 60 -Uri "$apiBase/releases/$releaseId"
+
+# Удаляются только наши же артефакты (WPIC_*.exe/zip/sha256), которых нет в наборе
+# к текущей версии. Раньше удалялось всё, что не совпало с фильтром, — вместе
+# с чужими файлами релиза, если фильтр оказывался шире нужного.
+$wanted = @{}
+foreach ($file in $files) { $wanted[$file.Name] = $file.Length }
 foreach ($asset in $releaseNow.assets) {
-    if ($asset.name -notlike $AssetFilter) {
-        Invoke-RestMethod -Method Delete -Headers $headers -TimeoutSec 60 -Uri "https://api.github.com/repos/denvisss/WPIC/releases/assets/$($asset.id)" | Out-Null
-        Write-Output ("REMOVED-ASSET " + $asset.name)
-    }
+    if ($wanted.ContainsKey($asset.name)) { continue }
+    if ($asset.name -notmatch '^WPIC_[\d.]+-(full|lite|portable)\.(exe|zip|sha256)$') { continue }
+    Invoke-RestMethod -Method Delete -Headers $headers -TimeoutSec 60 -Uri "$apiBase/releases/assets/$($asset.id)" | Out-Null
+    Write-Output ("REMOVED-ASSET " + $asset.name)
 }
-$files = Get-ChildItem $releaseDir -File -Filter $AssetFilter | Sort-Object Name
+
 $present = @{}
-$releaseNow = Invoke-RestMethod -Method Get -Headers $headers -TimeoutSec 60 -Uri "https://api.github.com/repos/denvisss/WPIC/releases/$releaseId"
+$releaseNow = Invoke-RestMethod -Method Get -Headers $headers -TimeoutSec 60 -Uri "$apiBase/releases/$releaseId"
 foreach ($asset in $releaseNow.assets) { $present[$asset.name] = $asset.size }
 
 $headerFile = Join-Path $env:TEMP ('wpic-upload-' + [Guid]::NewGuid().ToString('N') + '.hdr')

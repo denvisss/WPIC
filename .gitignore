@@ -16,7 +16,12 @@ build/curated/
 build/publish/
 build/installer/
 build/winget-fetch/
-build/verification/
+# Офскрин-харнесы WPF — часть проверки, их исходники в репозитории.
+# Игнорируются только снимки экрана и служебные файлы.
+build/verification/*.png
+build/verification/systweakx/
+build/verification/bin/
+build/verification/obj/
 build/index-*.tsv
 build/kept-*.txt
 build/list-*.txt

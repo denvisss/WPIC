@@ -267,46 +267,26 @@ public static class DriverPackService
     private static readonly Regex OemPublished = new(@"^oem\d+\.inf$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
-    /// Список сторонних драйверов из `pnputil /enum-drivers`. Вывод локализован, поэтому
-    /// блоки делятся по пустым строкам, а имя oemNN.inf ищется регуляркой — оно от языка не зависит.
+    /// Список сторонних (OEM) драйверов из `pnputil /enum-drivers`. Разбор вынесен
+    /// в PnputilParser: вывод локализован, и опора на имя oemNN.inf не зависит от языка.
     /// </summary>
     public static async Task<List<OemDriver>> ListOemDriversAsync(CancellationToken ct = default)
     {
         var (code, output) = await RunAsync(
             Path.Combine(Environment.SystemDirectory, "pnputil.exe"), new[] { "/enum-drivers" }, ct);
-        if (code != 0) return new List<OemDriver>();
-
-        var result = new List<OemDriver>();
-        var block = new List<string>();
-        void Flush()
+        if (code != 0)
         {
-            if (block.Count == 0) return;
-            var published = block.Select(l => OemInf.Match(l)).FirstOrDefault(m => m.Success)?.Value;
-            if (published != null)
-            {
-                var details = string.Join(" · ", block
-                    .Where(l => !OemInf.IsMatch(l))
-                    .Select(l => l.Trim())
-                    .Where(l => l.Length > 0));
-                result.Add(new OemDriver(published, details));
-            }
-            block.Clear();
+            LogService.Log(L10n.T("drivers.rollback.enumFailed", code));
+            return new List<OemDriver>();
         }
-
-        foreach (var line in output.Split('\n').Select(l => l.TrimEnd('\r')))
-        {
-            if (string.IsNullOrWhiteSpace(line)) { Flush(); continue; }
-            block.Add(line);
-        }
-        Flush();
-        return result;
+        return PnputilParser.Parse(output);
     }
 
     /// <summary>Удаляет сторонний драйвер из хранилища: pnputil /delete-driver oemNN.inf /uninstall /force.</summary>
     public static async Task<(int Code, string Output)> RemoveOemDriverAsync(string publishedName, CancellationToken ct = default)
     {
         // Имя приходит из интерфейса, поэтому проверяем формат перед передачей в pnputil.
-        if (!OemPublished.IsMatch(publishedName))
+        if (!PnputilParser.IsOemName(publishedName))
             return (-1, L10n.T("drivers.rollback.badName", publishedName));
 
         return await RunAsync(Path.Combine(Environment.SystemDirectory, "pnputil.exe"),

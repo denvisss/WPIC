@@ -1,6 +1,10 @@
 ﻿; Установщик «один файл»: приложение (+ пак драйверов в full; /DLITE — только приложение).
+; Версия передаётся компилятору через /DAppVersion= (см. build-release.ps1),
+; поэтому править этот файл при сборке больше не нужно.
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
 #define AppName "Windows Post-Install Client"
-#define AppVersion "1.3.0"
 #define AppPublisher "denvisss"
 #define AppExeName "WindowsPostInstallClient.exe"
 #define PublishDir SourcePath + "publish"

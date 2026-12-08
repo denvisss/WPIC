@@ -60,11 +60,30 @@ public class UpdateServiceTests
     [Fact]
     public void BuildPortableSwapScript_MovesOldExeAndStartsNew()
     {
+        // Скрипт выполняется в PowerShell: cmd.exe в ASCII-кодировке портил путь
+        // с не-ASCII символами (кириллица в имени пользователя) и подмена не срабатывала.
         var script = UpdateService.BuildPortableSwapScript(@"C:\Temp\new.exe", @"C:\App\app.exe");
-        Assert.Contains(@"move /y ""C:\App\app.exe"" ""C:\App\app.exe.old""", script);
-        Assert.Contains(@"move /y ""C:\Temp\new.exe"" ""C:\App\app.exe""", script);
-        Assert.Contains(@"start """" ""C:\App\app.exe""", script);
-        Assert.Contains(":wait", script);
+
+        Assert.Contains("Move-Item -LiteralPath $old", script);
+        Assert.Contains("Move-Item -LiteralPath $new", script);
+        Assert.Contains("Start-Process -FilePath $old", script);
+        // ошибка подмены фиксируется, а не теряется
+        Assert.Contains("Fail 'move-old'", script);
+        Assert.Contains("Fail 'move-new'", script);
+        Assert.Contains(".swap.log", script);
+    }
+
+    [Fact]
+    public void BuildPortableSwapScript_DoesNotEmbedPathsAscii()
+    {
+        // Пути передаются аргументами, а не вставляются в текст скрипта:
+        // иначе не-ASCII символы снова окажутся в неверной кодировке.
+        var script = UpdateService.BuildPortableSwapScript(@"C:\Temp\new.exe", @"C:\App\app.exe");
+
+        Assert.DoesNotContain(@"C:\Temp\new.exe", script);
+        Assert.DoesNotContain(@"C:\App\app.exe", script);
+        Assert.Contains("$args[0]", script);
+        Assert.Contains("$args[1]", script);
     }
 
     [Fact]

@@ -50,6 +50,7 @@ public static class CatalogVersionService
         if (ids.Count == 0) return;
 
         var versions = LoadCache();
+        var succeeded = 0;
         using var gate = new SemaphoreSlim(5);
         var tasks = ids.Select(async id =>
         {
@@ -57,14 +58,20 @@ public static class CatalogVersionService
             try
             {
                 var args = $"search --id \"{id.Replace("\"", "")}\" -e --accept-source-agreements --disable-interactivity";
-                var (_, lines) = await WingetService.RunAsync(args, null, ct);
+                var (code, lines) = await WingetService.RunAsync(args, null, ct);
+                if (code != 0) return;
                 var version = ParseExactVersion(lines, id);
                 if (version == null || version.Length == 0) return;
-                lock (versions) versions[id] = version;
+                lock (versions)
+                {
+                    versions[id] = version;
+                    succeeded++;
+                }
                 onVersion(id, version);
             }
             catch (OperationCanceledException)
             {
+                throw;
             }
             catch
             {
@@ -81,8 +88,14 @@ public static class CatalogVersionService
         {
             Dictionary<string, string> snapshot;
             lock (versions) snapshot = new Dictionary<string, string>(versions, StringComparer.OrdinalIgnoreCase);
+            // Время обновления меняется только если запросы действительно удались:
+            // иначе после сбоя сети кэш считался бы свежим на сутки и версии
+            // больше не обновлялись бы.
+            var fetched = succeeded > 0 ? DateTime.UtcNow : DateTime.MinValue;
             File.WriteAllText(CachePath, JsonSerializer.Serialize(
-                new VersionCache { FetchedUtc = DateTime.UtcNow, Versions = snapshot }, Json.Options));
+                new VersionCache { FetchedUtc = fetched, Versions = snapshot }, Json.Options));
+            if (succeeded == 0)
+                LogService.Log(L10n.T("winget.log.versionsFailed", ids.Count));
         }
         catch
         {

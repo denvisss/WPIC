@@ -40,7 +40,9 @@ public static class PackageMetaService
         {
             if (File.Exists(cacheFile))
             {
-                var cached = JsonSerializer.Deserialize<ManifestInfo>(File.ReadAllText(cacheFile), Json.Options);
+                // Файл читается асинхронно: синхронное чтение выполнялось в потоке UI.
+                var text = await File.ReadAllTextAsync(cacheFile, ct);
+                var cached = JsonSerializer.Deserialize<ManifestInfo>(text, Json.Options);
                 if (cached != null && cached.HasData && cached.Locale != null && DateTime.UtcNow - cached.FetchedUtc < Ttl)
                     return cached;
             }
@@ -56,7 +58,7 @@ public static class PackageMetaService
         info.FetchedUtc = DateTime.UtcNow;
         try
         {
-            File.WriteAllText(cacheFile, JsonSerializer.Serialize(info, Json.Options));
+            await File.WriteAllTextAsync(cacheFile, JsonSerializer.Serialize(info, Json.Options), ct);
         }
         catch
         {

@@ -36,7 +36,9 @@ public class UpgradeItemVm : ObservableObject
 
     public Visibility IconVisibility => _icon == null ? Visibility.Collapsed : Visibility.Visible;
 
-    private bool _isSelected = true;
+    // По умолчанию ничего не выбрано: раньше галки стояли у всех пакетов,
+    // и «Обновить выбранные» молча обновляла всё подряд.
+    private bool _isSelected;
     public bool IsSelected
     {
         get => _isSelected;
