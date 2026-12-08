@@ -70,11 +70,38 @@ internal static class Program
                 Check(oemOption!.GetType().GetProperty("Name")!.GetValue(oemOption) as string != "oem",
                     "OEM category name is localized");
                 combo.SelectedItem = oemOption;
-                await Task.Delay(150);
+                await Task.Delay(450);
                 var view = (ListCollectionView)CollectionViewSource.GetDefaultView(items);
                 var visible = view.Cast<BuiltinAppVm>().ToList();
-                Check(visible.Count > 0 && visible.All(i => i.Category == "oem"),
-                    $"OEM filter shows only OEM apps: {visible.Count}");
+                // На серверной Windows (CI) OEM-приложений нет: проверяем тогда
+                // логику фильтра на другой категории, где приложения точно есть.
+                var oemTotal = items.Count(i => i.Category == "oem");
+                if (oemTotal > 0)
+                {
+                    Check(visible.Count > 0 && visible.All(i => i.Category == "oem"),
+                        $"OEM filter shows only OEM apps: {visible.Count}");
+                }
+                else
+                {
+                    Console.WriteLine("SKIP  OEM-приложений на этой машине нет");
+                    // Проверяем логику фильтра на той категории, где элементы точно есть
+                    var anyCategory = items.GroupBy(i => i.Category)
+                        .OrderByDescending(g => g.Count())
+                        .Select(g => g.Key)
+                        .FirstOrDefault();
+                    Check(anyCategory != null, "есть хотя бы одна категория с приложениями");
+                    var option = combo.Items.Cast<object>()
+                        .FirstOrDefault(o => o.GetType().GetProperty("Key")?.GetValue(o) as string == anyCategory);
+                    combo.SelectedItem = option;
+                    await Task.Delay(450);
+                    var filtered = view.Cast<BuiltinAppVm>().ToList();
+                    Check(filtered.Count > 0 && filtered.All(i => i.Category == anyCategory),
+                        $"category filter narrows the list: {filtered.Count}");
+                    combo.SelectedItem = oemOption;
+                    await Task.Delay(450);
+                    Check(view.Cast<BuiltinAppVm>().All(i => i.Category == "oem"),
+                        "empty category yields no rows");
+                }
                 await Capture(window, "bloat-oem-filter.png");
                 combo.SelectedIndex = 0;
                 await Task.Delay(100);

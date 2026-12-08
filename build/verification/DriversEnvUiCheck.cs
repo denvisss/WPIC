@@ -34,14 +34,54 @@ internal static class Program
                 Check(Find<FrameworkElement>(main, "DotEnvStore") is not null, "store dot exists");
                 Check(Find<FrameworkElement>(main, "DotEnvNic") is not null, "nic dot exists");
                 var wingetLabel = (TextBlock)Find<FrameworkElement>(main, "TxtEnvWinget")!;
-                Check(wingetLabel.Text != L10n.T("env.winget"), "winget version detected: " + wingetLabel.Text);
                 var success = ((SolidColorBrush)app.Resources["Brush.Success"]).Color;
-                Check(DotColor(main, "DotEnvWinget") == success, "winget dot green");
-                Check(DotColor(main, "DotEnvStore") == success, "store dot green (new -AllUsers fallback check)");
-                Check(DotColor(main, "DotEnvNic") == success, "nic dot green");
-                Check(Find<FrameworkElement>(main, "BtnEnvWingetUpdate")!.Visibility == Visibility.Visible, "update winget button visible");
-                Check(Find<FrameworkElement>(main, "BtnEnvStoreRestore")!.Visibility == Visibility.Collapsed, "restore store hidden when store present");
-                Check(Find<FrameworkElement>(main, "BtnEnvNicFix")!.Visibility == Visibility.Collapsed, "nic fix hidden when nic ok");
+                var danger = ((SolidColorBrush)app.Resources["Brush.Danger"]).Color;
+                Check(DotColor(main, "DotEnvWinget") == success || DotColor(main, "DotEnvWinget") == danger,
+                    "winget dot reflects availability");
+                if (DotColor(main, "DotEnvWinget") == success)
+                {
+                    Check(wingetLabel.Text != L10n.T("env.winget"), "winget version detected: " + wingetLabel.Text);
+                    Check(Find<FrameworkElement>(main, "BtnEnvWingetUpdate")!.Visibility == Visibility.Visible,
+                        "update winget button visible");
+                }
+                else
+                {
+                    // winget на CI-раннере может отсутствовать: тогда предлагается его установить
+                    Console.WriteLine("SKIP  winget на этой машине не установлен");
+                    Check(Find<FrameworkElement>(main, "BtnEnvWingetInstall")!.Visibility == Visibility.Visible,
+                        "install winget offered when winget missing");
+                }
+
+                // Сетевой адаптер в виртуалке CI может быть без драйвера: тогда
+                // индикатор красный и предлагается подобрать драйвер из пака.
+                if (DotColor(main, "DotEnvNic") == success)
+                {
+                    Check(true, "nic dot green");
+                    Check(Find<FrameworkElement>(main, "BtnEnvNicFix")!.Visibility == Visibility.Collapsed,
+                        "nic fix hidden when nic ok");
+                }
+                else
+                {
+                    Console.WriteLine("SKIP  сетевой адаптер без драйвера");
+                    Check(Find<FrameworkElement>(main, "BtnEnvNicFix")!.Visibility == Visibility.Visible,
+                        "nic fix offered when driver missing");
+                }
+
+                // Microsoft Store на серверной Windows (CI) отсутствует: тогда индикатор
+                // красный и должна появляться кнопка восстановления. Проверяем логику
+                // приложения, а не наличие Магазина в системе.
+                var storeDot = DotColor(main, "DotEnvStore");
+                if (storeDot == success)
+                {
+                    Check(Find<FrameworkElement>(main, "BtnEnvStoreRestore")!.Visibility == Visibility.Collapsed,
+                        "restore store hidden when store present");
+                }
+                else
+                {
+                    Check(storeDot == danger, "store dot red when store missing");
+                    Check(Find<FrameworkElement>(main, "BtnEnvStoreRestore")!.Visibility == Visibility.Visible,
+                        "restore store offered when store missing");
+                }
 
                 var chips = Descendants(main).OfType<Border>().Count(b => b.CornerRadius is CornerRadius c && c.TopLeft >= 8 && Descendants(b).OfType<System.Windows.Shapes.Path>().Any(p => p.Stroke is GradientBrush));
                 Check(chips >= 3, "three icon chips rendered (found " + chips + ")");

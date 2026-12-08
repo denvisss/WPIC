@@ -52,6 +52,9 @@ jobs:
           -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -o build\publish --nologo
 
+      - name: Обычная сборка (для проверки встроенных ресурсов)
+        run: dotnet build src\WPIC\WPIC.csproj -c Release --nologo
+
       - name: Проверить встроенные ресурсы и конфиги
         shell: pwsh
         run: |

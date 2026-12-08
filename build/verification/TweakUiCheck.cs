@@ -134,7 +134,11 @@ internal static class Program
                 var apps = new AppsTab();
                 var appsWindow = new Window { Content = apps, Width = 1100, Height = 780, Left = -20000, Top = 0, ShowActivated = false, Title = "winget banner check" };
                 appsWindow.Show();
-                await Until(() => !(bool)Get(apps, "_wingetChecking") && (bool)Get(apps, "_wingetInstalled"));
+                // Проверяется поведение интерфейса, а не наличие winget в системе:
+                // на CI-раннере его может не быть, поэтому состояние задаётся вручную.
+                await Until(() => !(bool)Get(apps, "_wingetChecking"));
+                SetField(apps, "_wingetInstalled", true);
+                Invoke(apps, "UpdateWingetUi");
                 Check(((TextBlock)apps.FindName("TxtWingetBadge")).Visibility == Visibility.Collapsed, "badge hidden when winget installed");
                 SetField(apps, "_wingetInstalled", false);
                 Invoke(apps, "UpdateWingetUi");

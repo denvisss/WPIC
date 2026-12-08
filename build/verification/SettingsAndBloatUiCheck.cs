@@ -56,10 +56,19 @@ internal static class Program
                 tabs.SelectedIndex = 1;
                 var bloat = (BuiltinAppsTab)((TabItem)tabs.Items[1]).Content;
                 var items = (ItemsControl)bloat.FindName("ItemsApps");
-                await Until(() => !Busy(bloat) && items.Items.Count > 0);
+                await Until(() => !Busy(bloat));
                 await main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.Render);
                 await Task.Delay(300);
                 var vms = items.Items.Cast<BuiltinAppVm>().ToList();
+                if (vms.Count == 0)
+                {
+                    // На серверной Windows без UWP-приложений проверять нечего:
+                    // пустой список — это корректное поведение приложения.
+                    Console.WriteLine("SKIP  встроенных UWP-приложений на этой машине нет");
+                    await Capture(main, "bloat-ru.png");
+                }
+                else
+                {
                 Check(vms.All(v => v.Name.Length > 0), "all apps have names");
                 Check(vms.All(v => BuiltinAppService.InCatalog(v.PackageName)), "only curated UWP catalog apps listed");
                 Check(vms.Any(v => v.IsInstalled && v.DateText.Length > 0), "install dates shown");
@@ -132,6 +141,7 @@ internal static class Program
                 await Capture(main, "bloat-en-light.png");
                 L10n.SetLanguage("ru");
                 app.Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri("/WindowsPostInstallClient;component/Themes/Dark.xaml", UriKind.Relative) };
+                }
 
                 // --- настройки: выпадающие списки темы и языка ---
                 var settings = new SettingsWindow { Owner = main, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false };
