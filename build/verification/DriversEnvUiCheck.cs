@@ -59,6 +59,10 @@ internal static class Program
 
                 Check((string)Find<FrameworkElement>(main, "BtnNetFix")!.ToolTip! == L10n.T("drivers.offline.fix.tooltip"), "fix tooltip localized");
                 Check((string)Find<FrameworkElement>(main, "BtnDriversRestore")!.ToolTip! == L10n.T("drivers.backup.restore.tooltip"), "restore tooltip localized");
+                // Визуальное дерево строится при layout: на медленной машине (CI)
+                // проверка могла пройти раньше, чем дерево было готово.
+                await Until(() => Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.installed.title")));
+                await Until(() => Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.backup.title")));
                 Check(Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.installed.title")), "installed zone header localized");
                 Check(Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.backup.title")), "backup zone header localized");
 

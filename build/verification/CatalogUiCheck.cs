@@ -36,6 +36,11 @@ internal static class Program
                 var expanders = groups.Children.OfType<Expander>().ToList();
                 Check(expanders[0].IsExpanded, "popular section is first and expanded by default");
                 Check(expanders.Skip(1).All(e => !e.IsExpanded), "other sections collapsed by default");
+
+                // Визуальное дерево строится при layout: на медленной машине (CI)
+                // проверка успевала пройти раньше, чем дерево было готово.
+                await Until(() => Descendants(expanders[0]).OfType<TextBlock>()
+                        .Any(t => t.Text == L10n.T("apps.cat.popular")), 30);
                 Check(Descendants(expanders[0]).OfType<TextBlock>().Any(t => t.Text == L10n.T("apps.cat.popular")),
                     "popular header localized");
                 Check(expanders.All(e => Descendants(e).OfType<System.Windows.Shapes.Path>().Any(p => p.Stroke is GradientBrush)),

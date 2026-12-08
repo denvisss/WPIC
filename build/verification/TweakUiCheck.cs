@@ -41,6 +41,9 @@ internal static class Program
                 view.UpdateLayout();
                 Check(groups.Children.OfType<Expander>().All(e => !e.IsExpanded), "all six categories collapsed by default");
                 Check(groups.Children.OfType<Expander>().All(e => Descendants(e).OfType<System.Windows.Shapes.Path>().Any(p => p.Stroke is GradientBrush)), "gradient icon in every category header");
+                // Визуальное дерево строится при layout: на медленной машине (CI)
+                // проверка могла пройти раньше, чем дерево было готово.
+                await Until(() => Descendants(groups).OfType<TextBlock>().Any(t => t.Text == L10n.T("tweak.cat.gaming")));
                 Check(Descendants(groups).OfType<TextBlock>().Any(t => t.Text == L10n.T("tweak.cat.gaming")), "gaming category header localized");
                 foreach (var expander in groups.Children.OfType<Expander>()) expander.IsExpanded = true;
                 view.UpdateLayout();
