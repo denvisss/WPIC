@@ -59,7 +59,12 @@ internal static class Program
                     Check(vcredist.VersionRaw.StartsWith("14."), "VC++ bundle shows 2015+ version: " + vcredist.VersionLabel);
                     var whatsapp = items.Single(i => i.Pkg.Id == "whatsapp");
                     Check(whatsapp.VersionLabel == L10n.T("apps.version.store"), "MS Store app shows store label");
-                    Check(File.Exists(Path.Combine(LogService.DataDirectory, "catalog-versions.json")), "version cache written");
+
+                    // Кэш пишется в конце фонового обновления версий: на медленной
+                    // машине он появляется не сразу, поэтому ждём файл, а не проверяем мгновенно.
+                    var cachePath = Path.Combine(LogService.DataDirectory, "catalog-versions.json");
+                    var cacheWritten = await UntilOrFalse(() => File.Exists(cachePath), 120);
+                    Check(cacheWritten, "version cache written");
                 }
                 else
                 {

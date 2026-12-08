@@ -35,7 +35,10 @@ internal static class Program
                 await Until(() => ((List<TweakVm>)Get(view, "_items")).Count == 65);
                 var items = (List<TweakVm>)Get(view, "_items");
                 await Until(() => items.All(v => v.Status.Length > 0));
-                Check(items.All(v => !v.Status.StartsWith("не удалось проверить")), "all native statuses readable");
+                // Проверка не должна зависеть от языка системы: префикс берётся из L10n.
+                var errorPrefix = L10n.T("tweaks.status.error").Split('{')[0].Trim();
+                Check(items.All(v => !v.Status.StartsWith(errorPrefix, StringComparison.CurrentCultureIgnoreCase)),
+                    "all native statuses readable");
                 var groups = (StackPanel)view.FindName("PanelGroups")!;
                 await Until(() => groups.Children.Count == 6);
                 view.UpdateLayout();
