@@ -50,9 +50,9 @@ Download from [GitHub Releases](https://github.com/denvisss/WPIC/releases/latest
 
 | Artifact | Size | Contents |
 |---|---|---|
-| `WPIC_1.3.0-full.exe` (also `.zip`) | 302.0 MiB | Inno Setup installer: app + embedded LAN/Wi-Fi driver pack — for a clean machine without network: install, open *Drivers*, press one button |
-| `WPIC_1.3.0-lite.exe` (also `.zip`) | 59.0 MiB | The same installer without the driver pack |
-| `WPIC_1.3.0-portable.exe` (also `.zip`) | 64.0 MiB | Single-file app, no installer — a USB toolkit, pair it with any compatible driver pack |
+| `WPIC_1.3.1-full.exe` (also `.zip`) | 302.0 MiB | Inno Setup installer: app + embedded LAN/Wi-Fi driver pack — for a clean machine without network: install, open *Drivers*, press one button |
+| `WPIC_1.3.1-lite.exe` (also `.zip`) | 59.0 MiB | The same installer without the driver pack |
+| `WPIC_1.3.1-portable.exe` (also `.zip`) | 64.0 MiB | Single-file app, no installer — a USB toolkit, pair it with any compatible driver pack |
 
 Windows 10 (1809+) / 11 x64, administrator rights; the .NET runtime is embedded, internet is needed only for app installation from winget.
 
@@ -163,9 +163,9 @@ WPIC готовит чистую Windows 10/11 (x64) к работе: подни
 
 | Артефакт | Размер | Содержимое |
 |---|---|---|
-| `WPIC_1.3.0-full.exe` (и `.zip`) | 302.0 МиБ | Установщик Inno Setup: приложение + встроенный пак драйверов LAN/Wi-Fi — для чистой машины без сети: установил, открыл «Драйверы», одна кнопка |
-| `WPIC_1.3.0-lite.exe` (и `.zip`) | 59.0 МиБ | Тот же установщик без пака драйверов |
-| `WPIC_1.3.0-portable.exe` (и `.zip`) | 64.0 МиБ | Портативный exe без установщика — для флешки, в связке с любым совместимым паком |
+| `WPIC_1.3.1-full.exe` (и `.zip`) | 302.0 МиБ | Установщик Inno Setup: приложение + встроенный пак драйверов LAN/Wi-Fi — для чистой машины без сети: установил, открыл «Драйверы», одна кнопка |
+| `WPIC_1.3.1-lite.exe` (и `.zip`) | 59.0 МиБ | Тот же установщик без пака драйверов |
+| `WPIC_1.3.1-portable.exe` (и `.zip`) | 64.0 МиБ | Портативный exe без установщика — для флешки, в связке с любым совместимым паком |
 
 Windows 10 (1809+) / 11 x64, права администратора; .NET встроен, интернет нужен только для установки приложений через winget.
 
