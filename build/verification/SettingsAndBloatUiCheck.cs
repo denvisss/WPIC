@@ -87,11 +87,13 @@ internal static class Program
                 var boxes = Descendants(items).OfType<CheckBox>().ToList();
                 Check(boxes.Count > 0 && boxes.All(b => b.IsEnabled == ((BuiltinAppVm)b.DataContext).CanSelect),
                     "checkbox per rendered row, enabled per removability");
-                var locked = vms.FirstOrDefault(v => !v.IsSelectable);
+                // Заблокированные навсегда (system) и неудаляемые системой пакеты
+                // не должны отмечаться ни при каких условиях.
+                var locked = vms.FirstOrDefault(v => v.IsBlocked || !v.IsSelectable);
                 if (locked != null)
                 {
                     locked.IsSelected = true;
-                    Check(!locked.IsSelected, "non-removable apps cannot be selected");
+                    Check(!locked.IsSelected, "blocked and non-removable apps cannot be selected");
                 }
                 await Capture(main, "bloat-ru.png");
 
@@ -101,7 +103,12 @@ internal static class Program
                 Check(items.Items.Count == vms.Count, "empty selection changes nothing");
 
                 // --- отмена подтверждения удаления: приложение остаётся установленным ---
-                var target = vms.First(v => v.IsInstalled && v.IsSelectable);
+                // Берём то, что действительно можно отметить сейчас: приложение уровня
+                // «осторожно» физически удаляемо, но без разрешения галочка не ставится.
+                // Сначала пробуем известное безопасное приложение, иначе первое доступное:
+                // так результат не зависит от того, какие пакеты есть на этой машине.
+                var target = vms.FirstOrDefault(v => v.PackageName == "Microsoft.BingNews" && v.CanSelect)
+                             ?? vms.First(v => v.IsInstalled && v.CanSelect);
                 var box = boxes.Single(b => ReferenceEquals(b.DataContext, target));
                 box.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 Check(target.IsSelected, "checkbox two-way binding");
