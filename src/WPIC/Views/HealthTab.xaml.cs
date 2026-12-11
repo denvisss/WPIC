@@ -11,6 +11,12 @@ public partial class HealthTab : UserControl
     private bool _busy;
     private readonly IDisposable _languageSubscription;
 
+    /// <summary>
+    /// Просьба открыть приложение в каталоге: сама вкладка не знает про другие вкладки,
+    /// поэтому решение принимает главное окно.
+    /// </summary>
+    public event Action<string>? FixRequested;
+
     public HealthTab()
     {
         InitializeComponent();
@@ -26,6 +32,13 @@ public partial class HealthTab : UserControl
     }
 
     private async void BtnRefresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
+
+    /// <summary>Открывает каталог с отмеченным приложением, которое устраняет проблему.</summary>
+    private void BtnFix_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is string appId && appId.Length > 0)
+            FixRequested?.Invoke(appId);
+    }
 
     private async Task RefreshAsync()
     {

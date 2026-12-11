@@ -1,0 +1,20 @@
+{
+  "version": "1.4.0",
+  "files": [
+    {
+      "name": "apps.json",
+      "url": "apps.json",
+      "sha256": "9ddea3b142fbcda9d4c0120abf4e57bf425ead3c203b899055f6ba2b9682ff28"
+    },
+    {
+      "name": "tweaks.json",
+      "url": "tweaks.json",
+      "sha256": "32f3fab409f7a5573eb0809d92c195bac60a8e043722232894403e441af822da"
+    },
+    {
+      "name": "bloat.json",
+      "url": "bloat.json",
+      "sha256": "0cdcb46b61114afa639f629842a92413a0c1b17727e92d465aaebfbd63711c9f"
+    }
+  ]
+}

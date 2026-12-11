@@ -149,35 +149,47 @@ public sealed class TweakService
         {
             if (applied > 0)
                 log?.Report(L10n.T("tweak.log.partial", tweak.Name, applied, actions.Count));
+            ReportService.Add(ReportKind.TweakApply, tweak.Name,
+                applied > 0 ? L10n.T("tweak.log.partial", tweak.Name, applied, actions.Count) : "", false);
             throw;
         }
 
         _applied.Add(tweak.Id);
         SaveJson(_stateFile, _applied);
+        ReportService.Add(ReportKind.TweakApply, tweak.Name, "", true);
     }
 
     public async Task UndoAsync(Tweak tweak, IProgress<string>? log, CancellationToken ct = default)
     {
-        EnsureSupported(tweak);
-        var actions = ActionsForBuild(tweak, CurrentBuild).ToList();
-        var originals = ReadJson<Dictionary<string, List<RegistryBackupEntry>>>(_originalsFile);
-        if (actions.Any(a => a.Type != "command"))
+        try
         {
-            if (!originals.TryGetValue(tweak.Id, out var entries) || entries.Count == 0)
-                throw new InvalidOperationException(L10n.T("tweak.err.originalMissing", tweak.Name));
-            RestoreEntries(entries, log);
+            EnsureSupported(tweak);
+            var actions = ActionsForBuild(tweak, CurrentBuild).ToList();
+            var originals = ReadJson<Dictionary<string, List<RegistryBackupEntry>>>(_originalsFile);
+            if (actions.Any(a => a.Type != "command"))
+            {
+                if (!originals.TryGetValue(tweak.Id, out var entries) || entries.Count == 0)
+                    throw new InvalidOperationException(L10n.T("tweak.err.originalMissing", tweak.Name));
+                RestoreEntries(entries, log);
+            }
+            foreach (var action in actions.Where(a => a.Type == "command"))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(action.UndoCommand))
+                    throw new InvalidOperationException(L10n.T("tweak.log.undoMissing", tweak.Id, action.Command));
+                await RunCommandAsync(action.UndoCommand, log, ct);
+            }
+            originals.Remove(tweak.Id);
+            SaveJson(_originalsFile, originals);
+            _applied.Remove(tweak.Id);
+            SaveJson(_stateFile, _applied);
+            ReportService.Add(ReportKind.TweakUndo, tweak.Name, "", true);
         }
-        foreach (var action in actions.Where(a => a.Type == "command"))
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            ct.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(action.UndoCommand))
-                throw new InvalidOperationException(L10n.T("tweak.log.undoMissing", tweak.Id, action.Command));
-            await RunCommandAsync(action.UndoCommand, log, ct);
+            ReportService.Add(ReportKind.TweakUndo, tweak.Name, ex.Message, false);
+            throw;
         }
-        originals.Remove(tweak.Id);
-        SaveJson(_originalsFile, originals);
-        _applied.Remove(tweak.Id);
-        SaveJson(_stateFile, _applied);
     }
 
     private RegistryBackupEntry Capture(Tweak tweak, TweakAction action)

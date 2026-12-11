@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -15,6 +16,16 @@ public static class IconService
     private static string CacheDir => Path.Combine(LogService.DataDirectory, "icons");
 
     /// <summary>
+    /// Декодированные иконки в памяти: строки каталога перезапрашивают одну и ту же иконку
+    /// при обновлении списка, и каждый раз это было чтение файла плюс декодирование картинки.
+    /// Картинки заморожены (Freeze), поэтому их безопасно отдавать разным строкам.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, ImageSource> Memory = new();
+
+    /// <summary>Байты иконок в памяти: без повторного чтения файла кэша на каждый показ.</summary>
+    private static readonly ConcurrentDictionary<string, byte[]> Bytes = new();
+
+    /// <summary>
     /// Готовая иконка пакета: домашняя страница из манифеста → байты → ImageSource.
     /// Используется каталогом, списком обновлений и результатами поиска.
     /// </summary>
@@ -24,8 +35,13 @@ public static class IconService
         try { homepage = (await PackageMetaService.GetAsync(packageId, ct))?.Homepage; }
         catch { /* метаданные не критичны — попробуем угадать домен по идентификатору */ }
 
+        var host = ResolveHost(homepage, packageId, out _);
+        if (host != null && Memory.TryGetValue(host, out var known)) return known;
+
         var bytes = await FetchIconBytesAsync(homepage, ct, packageId);
-        return ToImageSource(bytes);
+        var image = ToImageSource(bytes);
+        if (host != null && image != null) Memory[host] = image;
+        return image;
     }
 
     /// <summary>Выполняет задачи с ограничением параллелизма: сеть не любит десятки запросов сразу.</summary>
@@ -49,19 +65,10 @@ public static class IconService
 
     public static async Task<byte[]?> FetchIconBytesAsync(string? homepageUrl, CancellationToken ct = default, string? packageId = null)
     {
-        var host = TryGetHost(homepageUrl);
-        var guessed = false;
-        if (host == null && !string.IsNullOrWhiteSpace(packageId))
-        {
-            // Без домашней страницы пробуем домен издателя: Google.Chrome → google.com
-            var parts = packageId.Split('.');
-            if (parts.Length >= 2 && parts[0].Length > 1)
-            {
-                host = parts[0].ToLowerInvariant() + ".com";
-                guessed = true;
-            }
-        }
+        var host = ResolveHost(homepageUrl, packageId, out var guessed);
         if (string.IsNullOrEmpty(host)) return null;
+
+        if (Bytes.TryGetValue(host, out var known)) return known;
 
         Directory.CreateDirectory(CacheDir);
         var cacheFile = Path.Combine(CacheDir, MakeSafe(host) + ".ico");
@@ -70,7 +77,11 @@ public static class IconService
             try
             {
                 var cached = await File.ReadAllBytesAsync(cacheFile, ct);
-                if (cached.Length > 0) return cached;
+                if (cached.Length > 0)
+                {
+                    Bytes[host] = cached;
+                    return cached;
+                }
             }
             catch
             {
@@ -93,6 +104,7 @@ public static class IconService
             {
                 var bytes = await Net.GetBytesAsync(url, Timeout, ct);
                 if (bytes == null || !LooksLikeImage(bytes)) continue;
+                Bytes[host] = bytes;
                 await File.WriteAllBytesAsync(cacheFile, bytes, ct);
                 return bytes;
             }
@@ -106,6 +118,21 @@ public static class IconService
             }
         }
         return null;
+    }
+
+    /// <summary>Домен иконки: из домашней страницы, иначе угаданный по идентификатору пакета.</summary>
+    private static string? ResolveHost(string? homepageUrl, string? packageId, out bool guessed)
+    {
+        guessed = false;
+        var host = TryGetHost(homepageUrl);
+        if (host != null) return host;
+        if (string.IsNullOrWhiteSpace(packageId)) return null;
+
+        // Без домашней страницы пробуем домен издателя: Google.Chrome → google.com
+        var parts = packageId.Split('.');
+        if (parts.Length < 2 || parts[0].Length <= 1) return null;
+        guessed = true;
+        return parts[0].ToLowerInvariant() + ".com";
     }
 
     public static ImageSource? ToImageSource(byte[]? bytes)

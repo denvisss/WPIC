@@ -35,6 +35,11 @@
           "descriptionEn": ".NET Framework runtime: the 3.5 feature is enabled in Windows, the 4.8.1 runtime is installed via winget."
         },
         {
+          "id": "dotnet-desktop", "name": ".NET 8 Desktop Runtime", "wingetId": "Microsoft.DotNet.DesktopRuntime.8",
+          "description": "Среда выполнения .NET 8 для настольных программ (WPF, WinForms). Нужна программам, собранным под .NET 8.",
+          "descriptionEn": ".NET 8 runtime for desktop apps (WPF, WinForms). Required by programs built for .NET 8."
+        },
+        {
           "id": "java", "name": "Java (Temurin JRE 25)", "wingetId": "EclipseAdoptium.Temurin.25.JRE",
           "description": "Свободная среда выполнения Java (Eclipse Temurin, LTS) для запуска Java-приложений.",
           "descriptionEn": "Free Java runtime (Eclipse Temurin, LTS) for running Java applications."

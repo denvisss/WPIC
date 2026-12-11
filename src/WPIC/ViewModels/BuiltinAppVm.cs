@@ -20,24 +20,55 @@ public class BuiltinAppVm : ObservableObject
     public RemovedAppRecord? Record { get; }
     public bool IsInstalled => App != null;
     public string PackageName => App?.Name ?? Record!.Name;
-    public string Name => App?.DisplayName ?? BuiltinAppService.Prettify(Record!.Name);
-    public string Risk => BuiltinAppService.RiskOf(PackageName);
-    public bool IsSelectable => IsInstalled ? !App!.NonRemovable : true;
 
-    /// <summary>Запись каталога: уровень, категория и предупреждение об удалении.</summary>
+    /// <summary>Название: из каталога, иначе из манифеста, иначе из имени пакета.</summary>
+    public string Name
+    {
+        get
+        {
+            var catalogName = Entry?.NameText(BuiltinAppService.EnglishUi);
+            if (!string.IsNullOrWhiteSpace(catalogName)) return catalogName!;
+            if (IsInstalled) return App!.DisplayName.Length > 0 ? App.DisplayName : PackageName;
+            return BuiltinAppService.Prettify(PackageName);
+        }
+    }
+
+    /// <summary>green | yellow | red — цвет индикатора опасности.</summary>
+    public string Risk => BuiltinAppService.RiskOf(PackageName);
+
+    /// <summary>recommended | optional | caution | system.</summary>
+    public string Tier => BuiltinAppService.TierOf(PackageName);
+
+    /// <summary>Удаление заблокировано навсегда: приложение системное или не восстанавливается.</summary>
+    public bool IsBlocked => BuiltinAppService.IsBlocked(PackageName);
+
+    /// <summary>Удаление ломает конкретный сценарий и требует явного разрешения.</summary>
+    public bool NeedsPermission => BuiltinAppService.NeedsPermission(PackageName);
+
+    /// <summary>Пакет помечен системой как неудаляемый (NonRemovable в манифесте).</summary>
+    public bool IsSelectable => IsInstalled ? !App!.NonRemovable && !IsBlocked : true;
+
+    /// <summary>Запись каталога: уровень, категория и описание.</summary>
     public BloatEntry? Entry => BuiltinAppService.EntryOf(PackageName);
 
-    /// <summary>Удаление опасно для системы — выбор заблокирован, пока не разрешено явно.</summary>
-    public bool IsUnsafe => Entry?.IsUnsafe == true;
+    /// <summary>Что это за приложение.</summary>
+    public string About => Entry?.AboutText(BuiltinAppService.EnglishUi) ?? "";
 
-    /// <summary>Чем опасно удаление этого пакета (пусто, если безопасно).</summary>
-    public string Warning => Entry?.Note ?? "";
+    public bool HasAbout => About.Length > 0;
 
-    public bool HasWarning => Warning.Length > 0;
+    /// <summary>Что произойдёт при удалении — главное, что нужно прочитать перед галочкой.</summary>
+    public string Impact => Entry?.ImpactText(BuiltinAppService.EnglishUi) ?? "";
+
+    public bool HasImpact => Impact.Length > 0;
+
+    /// <summary>Совместимость с прежним именем: предупреждение об удалении.</summary>
+    public string Warning => Impact;
+    public bool HasWarning => HasImpact;
 
     /// <summary>
-    /// Включён ли режим «разрешить опасное». Даже при нём галочка ставится
+    /// Включён ли режим «разрешить рискованное». Даже при нём галочка ставится
     /// только после отдельного подтверждения — см. BuiltinAppsTab.
+    /// Системные записи этот режим не открывает никогда.
     /// </summary>
     private bool _allowUnsafe;
     public bool AllowUnsafe
@@ -52,7 +83,7 @@ public class BuiltinAppVm : ObservableObject
     }
 
     /// <summary>Можно ли отметить галочку прямо сейчас.</summary>
-    public bool CanSelect => IsSelectable && (!IsUnsafe || _allowUnsafe);
+    public bool CanSelect => IsSelectable && (!NeedsPermission || _allowUnsafe);
 
     public ImageSource? Icon { get; }
 
@@ -70,10 +101,13 @@ public class BuiltinAppVm : ObservableObject
     }
 
     public string Status => IsInstalled
-        ? App!.NonRemovable ? L10n.T("bloat.status.nonRemovable") : L10n.T("bloat.status.installed")
+        ? IsBlocked ? L10n.T("bloat.status.system")
+            : App!.NonRemovable ? L10n.T("bloat.status.nonRemovable")
+            : L10n.T("bloat.status.installed")
         : L10n.T("bloat.status.removed");
 
-    public string RiskLabel => L10n.T("tweaks.risk." + Risk);
+    /// <summary>Подпись уровня опасности: «безопасно», «по желанию», «осторожно», «не удалять».</summary>
+    public string RiskLabel => L10n.T("bloat.tier." + Tier);
 
     public string Group => IsInstalled ? L10n.T("bloat.group.installed") : L10n.T("bloat.group.removed");
 
@@ -84,15 +118,18 @@ public class BuiltinAppVm : ObservableObject
         set => Set(ref _isSelected, value && CanSelect);
     }
 
-    /// <summary>Категория каталога: news, games, oem… Пусто для записей вне каталога.</summary>
+    /// <summary>Категория каталога: ads, games, oem… Пусто для записей вне каталога.</summary>
     public string Category => Entry?.Category ?? "";
+
+    /// <summary>Приложение, которого нет в каталоге: мы не знаем, что это и чем грозит удаление.</summary>
+    public bool IsUncatalogued => Entry == null && IsInstalled;
 
     public string CategoryName
     {
         get
         {
             var category = Category;
-            if (category.Length == 0) return "";
+            if (category.Length == 0) return L10n.T("bloat.cat.unknown");
             var key = "bloat.cat." + category;
             var text = L10n.T(key);
             return text == key ? category : text;

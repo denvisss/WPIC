@@ -29,11 +29,13 @@
                 </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Success}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{loc:L10n bloat.tier.safe}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                    <TextBlock Text="{loc:L10n bloat.tier.recommended}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Warning}" VerticalAlignment="Center"/>
                     <TextBlock Text="{loc:L10n bloat.tier.optional}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
                     <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Danger}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{loc:L10n bloat.tier.unsafe}" Margin="5,0,0,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                    <TextBlock Text="{loc:L10n bloat.tier.caution}" Margin="5,0,16,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                    <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Danger}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{loc:L10n bloat.tier.system}" Margin="5,0,0,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
                 </StackPanel>
                 <WrapPanel Margin="0,8,0,0">
                     <ComboBox x:Name="CmbCategory" MinWidth="190" Margin="0,0,8,8"
@@ -43,6 +45,9 @@
                             Click="BtnApplyPreset_Click"/>
                     <CheckBox x:Name="ChkAllowUnsafe" Content="{loc:L10n bloat.allowUnsafe}" Margin="4,0,8,8"
                               VerticalAlignment="Center" Checked="ChkAllowUnsafe_Changed" Unchecked="ChkAllowUnsafe_Changed"/>
+                    <CheckBox x:Name="ChkUncatalogued" Content="{loc:L10n bloat.uncatalogued}" Margin="4,0,8,8"
+                              VerticalAlignment="Center" Visibility="Collapsed"
+                              Checked="ChkUncatalogued_Changed" Unchecked="ChkUncatalogued_Changed"/>
                 </WrapPanel>
                 <TextBlock Text="{loc:L10n bloat.notice}" Margin="0,8,0,0" Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" FontSize="12"/>
             </StackPanel>
@@ -125,6 +130,10 @@
                                         <TextBlock Text="{Binding RiskLabel}" FontSize="11" Margin="8,0,0,0"
                                                    VerticalAlignment="Center" Foreground="{DynamicResource Brush.TextSecondary}"/>
                                     </WrapPanel>
+                                    <!-- что это за приложение: без этого строка вида Microsoft.BingNews ничего не говорит -->
+                                    <TextBlock Text="{Binding About}" FontSize="11.5" Margin="0,3,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource Brush.TextSecondary}"
+                                               Visibility="{Binding HasAbout, Converter={StaticResource BoolToVis}}"/>
                                     <WrapPanel Margin="0,4,0,0">
                                         <TextBlock Text="{Binding DateText}" FontSize="11" Foreground="{DynamicResource Brush.TextSecondary}"/>
                                         <TextBlock Text="{Binding Status}" FontSize="11" Margin="12,0,0,0"
@@ -132,10 +141,10 @@
                                         <TextBlock Text="{Binding CategoryName}" FontSize="11" Margin="12,0,0,0"
                                                    Foreground="{DynamicResource Brush.TextSecondary}"/>
                                     </WrapPanel>
-                                    <!-- чем опасно удаление: важно для неопытного пользователя -->
-                                    <TextBlock Text="{Binding Warning}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"
+                                    <!-- что произойдёт при удалении: главное, что нужно прочитать перед галочкой -->
+                                    <TextBlock Text="{Binding Impact}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource Brush.Danger}"
-                                               Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}"/>
+                                               Visibility="{Binding HasImpact, Converter={StaticResource BoolToVis}}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>

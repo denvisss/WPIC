@@ -6,8 +6,8 @@ namespace WPIC.Services;
 
 public enum HealthState { Ok, Warning, Problem, Unknown }
 
-/// <summary>Одна проверка состояния системы.</summary>
-public sealed record HealthCheck(string Key, HealthState State, string Detail);
+/// <summary>Одна проверка состояния системы. FixAppId — запись каталога, которая устраняет проблему.</summary>
+public sealed record HealthCheck(string Key, HealthState State, string Detail, string? FixAppId = null);
 
 /// <summary>
 /// Проверки «всё ли готово после установки Windows»: активация, свободное место,
@@ -114,7 +114,8 @@ public static class SystemHealthService
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full");
             var release = key?.GetValue("Release") is int value ? value : 0;
-            var framework = release >= 528040
+            var frameworkOk = release >= 528040;
+            var framework = frameworkOk
                 ? L10n.T("health.dotnet.framework", "4.8")
                 : release > 0
                     ? L10n.T("health.dotnet.frameworkOld", "4.8")
@@ -127,8 +128,12 @@ public static class SystemHealthService
                                   Path.GetFileName(d).StartsWith("8.", StringComparison.Ordinal));
 
             var detail = framework + " · " + L10n.T(hasDesktop8 ? "health.dotnet.desktopOk" : "health.dotnet.desktopMissing");
-            var state = release >= 528040 ? HealthState.Ok : HealthState.Warning;
-            return new HealthCheck("health.dotnet", state, detail);
+            var state = frameworkOk ? HealthState.Ok : HealthState.Warning;
+
+            // Недостающий компонент можно поставить прямо из каталога приложений:
+            // раньше проверка сообщала о проблеме, но не предлагала ничего сделать.
+            var fix = !frameworkOk ? "dotnet-framework" : !hasDesktop8 ? "dotnet-desktop" : null;
+            return new HealthCheck("health.dotnet", state, detail, fix);
         }
         catch (Exception ex)
         {

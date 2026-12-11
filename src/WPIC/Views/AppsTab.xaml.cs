@@ -136,8 +136,14 @@ public partial class AppsTab : UserControl
     {
         try
         {
-            var installedIds = await WingetService.GetInstalledIdsAsync();
-            var installedNames = await Task.Run(WingetService.GetInstalledDisplayNames);
+            // Два независимых источника (winget и реестр Uninstall) читались по очереди:
+            // ожидание складывалось, хотя запросы друг от друга не зависят.
+            var idsTask = WingetService.GetInstalledIdsAsync();
+            var namesTask = Task.Run(WingetService.GetInstalledDisplayNames);
+            await Task.WhenAll(idsTask, namesTask);
+
+            var installedIds = await idsTask;
+            var installedNames = await namesTask;
             foreach (var item in _items)
             {
                 item.Installed = WingetService.IsInstalled(item.Pkg, installedIds, installedNames);
@@ -254,6 +260,38 @@ public partial class AppsTab : UserControl
     /// <summary>Идентификаторы отмеченных приложений — для сохранения профиля.</summary>
     public IReadOnlyList<string> SelectedAppIds =>
         _items.Where(i => i.IsSelected).Select(i => i.Pkg.Id).ToList();
+
+    /// <summary>
+    /// Открывает каталог с отмеченным приложением — так панель состояния
+    /// превращает «не хватает .NET 8» в готовое действие.
+    /// </summary>
+    public async Task SelectCatalogAppAsync(string appId)
+    {
+        await EnsureReadyAsync();
+        var item = _items.FirstOrDefault(i =>
+            string.Equals(i.Pkg.Id, appId, StringComparison.OrdinalIgnoreCase));
+        if (item == null) return;
+
+        SubTabs.SelectedItem = TabCatalog;
+        TxtCatalogFilter.Text = "";
+        BuildCatalog();
+
+        foreach (var vm in _items) vm.IsSelected = false;
+        item.IsSelected = true;
+        UpdateCatalogSelectionCount();
+
+        // Раскрываем категорию с найденным приложением и подводим строку к экрану.
+        foreach (var expander in PanelCatalog.Children.OfType<Expander>())
+        {
+            if (expander.Content is not ItemsControl list ||
+                !list.Items.Cast<object>().Any(o => ReferenceEquals(o, item))) continue;
+            expander.IsExpanded = true;
+            expander.UpdateLayout();
+            if (list.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement row)
+                row.BringIntoView();
+            break;
+        }
+    }
 
     private string[]? _pendingAppSelection;
 

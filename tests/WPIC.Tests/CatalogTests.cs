@@ -23,7 +23,7 @@ public class CatalogTests
     }
 
     [Theory]
-    [InlineData("system", new[] { "vcredist", "directx", "dotnet-framework", "java", "terminal", "powershell" })]
+    [InlineData("system", new[] { "vcredist", "directx", "dotnet-framework", "dotnet-desktop", "java", "terminal", "powershell" })]
     [InlineData("browsers", new[] { "firefox", "opera", "chrome", "chromium", "chromium-gost", "yandex", "tor" })]
     [InlineData("utilities", new[] { "7zip", "winrar", "powertoys", "everything", "qbittorrent", "notepad-plus", "sumatra" })]
     [InlineData("communication", new[] { "telegram", "whatsapp", "viber", "zoom", "discord" })]

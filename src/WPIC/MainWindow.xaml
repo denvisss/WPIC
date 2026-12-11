@@ -112,6 +112,8 @@
                     <TextBlock Text="{loc:L10n main.log}" VerticalAlignment="Center"/>
                     <Button x:Name="BtnOpenLog" Content="{loc:L10n main.log.openFolder}" Margin="14,0,0,0"
                             Padding="8,2" FontSize="11" Click="BtnOpenLog_Click"/>
+                    <Button x:Name="BtnReport" Content="{loc:L10n report.open}" Margin="8,0,0,0"
+                            Padding="8,2" FontSize="11" Click="BtnReport_Click"/>
                 </StackPanel>
             </Expander.Header>
             <TextBox x:Name="TxtLog" IsReadOnly="True" Height="150"
@@ -141,7 +143,7 @@
                         <TextBlock Text="{loc:L10n tab.bloat}" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas"/>
                     </StackPanel>
                 </TabItem.Header>
-                <views:BuiltinAppsTab/>
+                <views:BuiltinAppsTab x:Name="TabBloat"/>
             </TabItem>
             <TabItem Style="{DynamicResource MainTabItem}">
                 <TabItem.Header>
@@ -177,7 +179,7 @@
                         <TextBlock Text="{loc:L10n tab.health}" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas"/>
                     </StackPanel>
                 </TabItem.Header>
-                <views:HealthTab/>
+                <views:HealthTab x:Name="TabHealth"/>
             </TabItem>
         </TabControl>
     </DockPanel>

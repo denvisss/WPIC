@@ -13,7 +13,11 @@ public sealed class AutoRunPlan
     public List<string> UnknownTweakIds { get; } = new();
     public List<Tweak> UnsupportedTweaks { get; } = new();
 
-    public bool IsEmpty => Apps.Count == 0 && Tweaks.Count == 0;
+    /// <summary>Встроенные приложения к удалению: найденные на этой машине пакеты.</summary>
+    public List<BuiltinApp> Bloat { get; } = new();
+    public List<string> MissingBloat { get; } = new();
+
+    public bool IsEmpty => Apps.Count == 0 && Tweaks.Count == 0 && Bloat.Count == 0;
 
     /// <summary>Человекочитаемый план — показывается в dry-run и в журнале.</summary>
     public string Describe()
@@ -23,6 +27,13 @@ public sealed class AutoRunPlan
         foreach (var app in Apps) sb.AppendLine("  • " + app.Name + "  (" + app.WingetId + ")");
         sb.AppendLine(L10n.T("autorun.plan.tweaks", Tweaks.Count));
         foreach (var tweak in Tweaks) sb.AppendLine("  • " + tweak.Name);
+        if (Bloat.Count > 0)
+        {
+            sb.AppendLine(L10n.T("autorun.plan.bloat", Bloat.Count));
+            foreach (var app in Bloat) sb.AppendLine("  • " + app.DisplayName);
+        }
+        if (MissingBloat.Count > 0)
+            sb.AppendLine(L10n.T("autorun.plan.bloatMissing", MissingBloat.Count));
         if (UnknownAppIds.Count > 0)
             sb.AppendLine(L10n.T("autorun.plan.unknownApps", UnknownAppIds.Count, string.Join(", ", UnknownAppIds)));
         if (UnknownTweakIds.Count > 0)
@@ -72,6 +83,23 @@ public static class AutoRunService
             plan.Tweaks.Add(tweak);
         }
 
+        // Встроенные приложения: в профиле хранятся имена пакетов, но удалять можно
+        // только то, что реально установлено на этой машине.
+        if (profile.Bloat.Count > 0)
+        {
+            var installed = await BuiltinAppService.ListAsync(ct).ConfigureAwait(false);
+            var byName = installed
+                .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            foreach (var name in profile.Bloat)
+            {
+                if (byName.TryGetValue(name, out var app) && BuiltinAppService.InCatalog(app.Name))
+                    plan.Bloat.Add(app);
+                else
+                    plan.MissingBloat.Add(name);
+            }
+        }
+
         return plan;
     }
 
@@ -111,6 +139,21 @@ public static class AutoRunService
                     ok = false;
                     log?.Report(L10n.T("autorun.tweakFailed", tweak.Name, ex.Message));
                 }
+            }
+        }
+
+        // Удаление встроенных приложений идёт последним: если оно прервётся,
+        // приложения и твики уже будут применены.
+        foreach (var app in plan.Bloat)
+        {
+            try
+            {
+                await BuiltinAppService.RemoveAsync(app, log, removeProvisioned: false, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                log?.Report(L10n.T("autorun.bloatFailed", app.DisplayName, ex.Message));
             }
         }
 

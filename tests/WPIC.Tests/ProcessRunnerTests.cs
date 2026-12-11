@@ -103,4 +103,47 @@ public class ProcessRunnerTests
         await Assert.ThrowsAnyAsync<Exception>(async () =>
             await ProcessRunner.RunAsync("wpic-no-such-program.exe", new[] { "--version" }));
     }
+
+    [Fact]
+    public async Task RunAsync_Timeout_ThrowsTimeoutException()
+    {
+        // Раньше по таймауту дочитывались уже отменённые потоки, их отмена
+        // подменяла исходную причину, и вместо таймаута прилетало OperationCanceledException.
+        // Второй риск — убитый процесс успевал закрыть потоки, и вызов возвращал
+        // обычный результат: теперь остановка проверяется явно.
+        var task = ProcessRunner.RunAsync(
+            "cmd.exe", new[] { "/c", "ping -n 30 127.0.0.1 >nul" },
+            timeout: TimeSpan.FromMilliseconds(400));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => task);
+    }
+
+    [Fact]
+    public async Task RunAsync_IdleTimeout_KillsSilentProcess()
+    {
+        var task = ProcessRunner.RunAsync(
+            "cmd.exe", new[] { "/c", "ping -n 30 127.0.0.1 >nul" },
+            timeout: TimeSpan.FromSeconds(30),
+            idleTimeout: TimeSpan.FromMilliseconds(400));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => task);
+    }
+
+    [Fact]
+    public async Task RunAsync_ChattyProcess_OutlivesIdleTimeout()
+    {
+        // Установщик может печатать прогресс минутами: пока процесс говорит,
+        // сторож тишины не должен его убивать, даже если работа идёт дольше окна.
+        // Здесь строка появляется примерно раз в секунду, окно тишины — 3 с.
+        var lines = 0;
+        var result = await ProcessRunner.RunAsync(
+            "cmd.exe",
+            new[] { "/c", "for /L %i in (1,1,5) do @(echo step%i & ping -n 2 127.0.0.1 >nul)" },
+            onLine: _ => Interlocked.Increment(ref lines),
+            timeout: TimeSpan.FromSeconds(60),
+            idleTimeout: TimeSpan.FromSeconds(3));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(5, lines);
+    }
 }

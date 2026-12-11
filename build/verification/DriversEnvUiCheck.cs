@@ -25,8 +25,7 @@ internal static class Program
             try
             {
                 // панель окружения: ждём завершения фонового обновления статусов
-                var busy = typeof(MainWindow).GetField("_envBusy", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-                try { await Until(() => (bool)busy.GetValue(main)!); } catch (TimeoutException) { }
+                var busy = typeof(MainWindow).GetField("_envBusy", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;                try { await Until(() => (bool)busy.GetValue(main)!); } catch (TimeoutException) { }
                 await Until(() => !(bool)busy.GetValue(main)!);
                 main.UpdateLayout();
 
@@ -105,6 +104,11 @@ internal static class Program
                 await Until(() => Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.backup.title")));
                 Check(Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.installed.title")), "installed zone header localized");
                 Check(Descendants(main).OfType<TextBlock>().Any(t => t.Text == L10n.T("drivers.backup.title")), "backup zone header localized");
+
+                // Кнопка отчёта живёт в заголовке журнала и не должна быть пустой.
+                var btnReport = (Button)Find<FrameworkElement>(main, "BtnReport")!;
+                Check(btnReport.Content is string reportText && reportText == L10n.T("report.open"),
+                    "report button labelled");
 
                 // прогресс экспорта драйверов: панель скрыта, пока экспорт не начат
                 var panelProgress = (StackPanel)Find<FrameworkElement>(main, "PanelBackupProgress")!;

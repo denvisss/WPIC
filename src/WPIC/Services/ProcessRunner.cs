@@ -14,10 +14,21 @@ namespace WPIC.Services;
 public static class ProcessRunner
 {
     /// <summary>
-    /// Предел ожидания процесса. Установка пакета через winget идёт долго,
-    /// но не настолько: без предела зависшая внешняя программа блокирует вкладку навсегда.
+    /// Предел ожидания для команд-запросов (списки, поиск, show, pnputil).
+    /// Без предела зависшая внешняя программа блокирует вкладку навсегда.
     /// </summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Предел для установки и удаления пакетов. Ставить общий 10-минутный лимит нельзя:
+    /// установка Visual Studio или .NET SDK на медленной машине идёт дольше, и прежний
+    /// код убивал процесс вместе с запущенным установщиком, оставляя пакет
+    /// в полуустановленном состоянии.
+    /// </summary>
+    public static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(90);
+
+    /// <summary>Сколько установка может молчать, прежде чем считаться зависшей.</summary>
+    public static readonly TimeSpan InstallIdleTimeout = TimeSpan.FromMinutes(20);
     /// <param name="ExitCode">Код выхода процесса.</param>
     /// <param name="StandardOutput">Весь stdout.</param>
     /// <param name="ErrorOutput">Весь stderr.</param>
@@ -36,7 +47,9 @@ public static class ProcessRunner
         Action<string>? onLine = null,
         Encoding? encoding = null,
         string linePrefix = "",
-        string errorPrefix = "")
+        string errorPrefix = "",
+        TimeSpan? timeout = null,
+        TimeSpan? idleTimeout = null)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -46,7 +59,7 @@ public static class ProcessRunner
             RedirectStandardError = true
         };
         foreach (var argument in arguments) psi.ArgumentList.Add(argument);
-        return RunAsync(psi, ct, onLine, encoding, linePrefix, errorPrefix);
+        return RunAsync(psi, ct, onLine, encoding, linePrefix, errorPrefix, timeout, idleTimeout);
     }
 
     /// <summary>Запуск с готовой строкой аргументов (winget принимает её целиком).</summary>
@@ -57,7 +70,9 @@ public static class ProcessRunner
         Action<string>? onLine = null,
         Encoding? encoding = null,
         string linePrefix = "",
-        string errorPrefix = "")
+        string errorPrefix = "",
+        TimeSpan? timeout = null,
+        TimeSpan? idleTimeout = null)
     {
         var psi = new ProcessStartInfo(fileName, arguments)
         {
@@ -66,12 +81,13 @@ public static class ProcessRunner
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        return RunAsync(psi, ct, onLine, encoding, linePrefix, errorPrefix);
+        return RunAsync(psi, ct, onLine, encoding, linePrefix, errorPrefix, timeout, idleTimeout);
     }
 
     private static async Task<Result> RunAsync(
         ProcessStartInfo psi, CancellationToken ct, Action<string>? onLine,
-        Encoding? encoding, string linePrefix, string errorPrefix)
+        Encoding? encoding, string linePrefix, string errorPrefix,
+        TimeSpan? timeout, TimeSpan? idleTimeout)
     {
         if (encoding != null)
         {
@@ -81,10 +97,13 @@ public static class ProcessRunner
 
         using var process = Process.Start(psi) ?? throw new InvalidOperationException(L10n.T("proc.err.start"));
 
-        // Таймаут нужен: без него зависший cmd/powershell блокировал вкладку навсегда.
-        // Отмена вызывающего и таймаут различаются: оба убивают процесс, но сообщают разное.
-        using var timeoutCts = new CancellationTokenSource(DefaultTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        var limit = timeout ?? DefaultTimeout;
+
+        // Отмена вызывающего, общий предел и тишина процесса различаются: все три убивают
+        // процесс, но сообщают пользователю разное.
+        using var timeoutCts = new CancellationTokenSource(limit);
+        using var idleCts = new CancellationTokenSource(idleTimeout ?? Timeout.InfiniteTimeSpan);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token, idleCts.Token);
         using var registration = linked.Token.Register(() =>
         {
             try { process.Kill(entireProcessTree: true); }
@@ -100,6 +119,8 @@ public static class ProcessRunner
         {
             while (await reader.ReadLineAsync(linked.Token).ConfigureAwait(false) is { } text)
             {
+                // Процесс говорит — значит, он жив: сбрасываем сторож тишины.
+                if (idleTimeout.HasValue) idleCts.CancelAfter(idleTimeout.Value);
                 lock (sink) sink.AppendLine(text);
                 if (!isError) lock (lines) lines.Add(text);
                 if (!string.IsNullOrWhiteSpace(text))
@@ -119,14 +140,40 @@ public static class ProcessRunner
         }
         catch (OperationCanceledException)
         {
-            // Дочитываем потоки, чтобы не осталось неотслеженных исключений,
-            // и различаем отмену вызывающего и собственную отмену по таймауту.
-            await Task.WhenAll(outputPump, errorPump).ConfigureAwait(false);
-            if (!ct.IsCancellationRequested)
-                throw new TimeoutException(L10n.T("proc.err.timeout", DefaultTimeout.TotalSeconds));
-            throw;
+            // Потоки уже отменены тем же токеном: дочитывание не должно подменять
+            // исходное исключение собственным OperationCanceledException.
+            await DrainAsync(outputPump, errorPump).ConfigureAwait(false);
+            throw StopReason(ct, timeoutCts, idleCts, idleTimeout, limit);
+        }
+
+        // Процесс мог быть убит по таймауту, а потоки при этом закрыться раньше,
+        // чем отмена дойдёт до чтения: тогда WaitForExitAsync завершается штатно,
+        // и без этой проверки таймаут выглядел бы как успешное выполнение.
+        if (linked.IsCancellationRequested)
+        {
+            await DrainAsync(outputPump, errorPump).ConfigureAwait(false);
+            throw StopReason(ct, timeoutCts, idleCts, idleTimeout, limit);
         }
 
         return new Result(process.ExitCode, stdout.ToString(), stderr.ToString(), lines);
+    }
+
+    /// <summary>Почему процесс остановлен: отмена вызывающего или один из двух пределов.</summary>
+    private static Exception StopReason(
+        CancellationToken ct, CancellationTokenSource timeoutCts, CancellationTokenSource idleCts,
+        TimeSpan? idleTimeout, TimeSpan limit)
+    {
+        if (ct.IsCancellationRequested) return new OperationCanceledException(ct);
+        var seconds = (int)Math.Round((idleCts.IsCancellationRequested && idleTimeout.HasValue
+            ? idleTimeout.Value
+            : limit).TotalSeconds);
+        return new TimeoutException(L10n.T("proc.err.timeout", seconds));
+    }
+
+    /// <summary>Дочитывает потоки, подавляя их отмену: вызывающий уже получил причину остановки.</summary>
+    private static async Task DrainAsync(params Task[] pumps)
+    {
+        try { await Task.WhenAll(pumps).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
     }
 }

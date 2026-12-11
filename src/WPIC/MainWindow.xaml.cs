@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         LogService.Log(L10n.T("main.log.dataDir", LogService.DataDirectory));
         SourceInitialized += (_, _) => ThemeService.ApplyTitleBar(this, ThemeService.Resolved == ThemeService.Dark);
         UpdateService.PendingChanged += OnPendingChanged;
+        TabHealth.FixRequested += OnHealthFixRequested;
         Closed += OnClosed;
         Loaded += async (_, _) =>
         {
@@ -113,6 +114,7 @@ public partial class MainWindow : Window
     {
         LogService.EntryAdded -= OnLogEntry;
         UpdateService.PendingChanged -= OnPendingChanged;
+        TabHealth.FixRequested -= OnHealthFixRequested;
         _logFlushTimer.Stop();
     }
 
@@ -264,9 +266,61 @@ public partial class MainWindow : Window
         save.Click += (_, _) => SaveProfile();
         var load = new MenuItem { Header = L10n.T("profile.load") };
         load.Click += async (_, _) => await LoadProfileAsync();
+        var export = new MenuItem { Header = L10n.T("profile.export.winget") };
+        export.Click += async (_, _) => await ExportWingetConfigurationAsync();
         menu.Items.Add(save);
         menu.Items.Add(load);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(export);
         menu.IsOpen = true;
+    }
+
+    /// <summary>
+    /// Профиль в формате winget configuration: набор приложений можно применить
+    /// командой `winget configure`, не запуская это приложение.
+    /// </summary>
+    private async Task ExportWingetConfigurationAsync()
+    {
+        await TabApps.EnsureReadyAsync();
+        var profile = ProfileService.Capture(TabApps.SelectedAppIds, TabTweaks.SelectedTweakIds,
+            TabBloat.SelectedBloatIds, L10n.T("profile.export.defaultName"));
+
+        if (profile.Apps.Count == 0)
+        {
+            ThemedMessageBox.Show(L10n.T("profile.export.empty"), L10n.T("profile.title"),
+                MessageBoxButton.OK, MessageBoxImage.Information, this);
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = L10n.T("profile.export.winget"),
+            Filter = L10n.T("profile.export.filter"),
+            InitialDirectory = ProfileService.DefaultDirectory,
+            FileName = "configuration.dsc.yaml"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            var catalog = await ConfigService.LoadAppsAsync();
+            var byId = catalog.Categories.SelectMany(c => c.Apps)
+                .GroupBy(a => a.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().WingetId, StringComparer.OrdinalIgnoreCase);
+            var text = ProfileService.ToWingetConfiguration(profile, id => byId.TryGetValue(id, out var w) ? w : null);
+
+            Directory.CreateDirectory(ProfileService.DefaultDirectory);
+            await File.WriteAllTextAsync(dialog.FileName, text);
+            LogService.Log(L10n.T("profile.export.done", Path.GetFileName(dialog.FileName), profile.Apps.Count));
+            ThemedMessageBox.Show(L10n.T("profile.export.done", Path.GetFileName(dialog.FileName), profile.Apps.Count),
+                L10n.T("profile.title"), MessageBoxButton.OK, MessageBoxImage.Information, this);
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(L10n.T("profile.error", ex.Message));
+            ThemedMessageBox.Show(L10n.T("profile.error", ex.Message), L10n.T("profile.title"),
+                MessageBoxButton.OK, MessageBoxImage.Error, this);
+        }
     }
 
     private async void SaveProfile()
@@ -287,11 +341,12 @@ public partial class MainWindow : Window
         try
         {
             var profile = ProfileService.Capture(TabApps.SelectedAppIds, TabTweaks.SelectedTweakIds,
-                Path.GetFileNameWithoutExtension(dialog.FileName));
+                TabBloat.SelectedBloatIds, Path.GetFileNameWithoutExtension(dialog.FileName));
             ProfileService.Save(dialog.FileName, profile);
-            LogService.Log(L10n.T("profile.saved", profile.Apps.Count, profile.Tweaks.Count));
-            ThemedMessageBox.Show(L10n.T("profile.saved", profile.Apps.Count, profile.Tweaks.Count),
-                L10n.T("profile.title"), MessageBoxButton.OK, MessageBoxImage.Information, this);
+            var summary = L10n.T("profile.saved", profile.Apps.Count, profile.Tweaks.Count, profile.Bloat.Count);
+            LogService.Log(summary);
+            ThemedMessageBox.Show(summary, L10n.T("profile.title"),
+                MessageBoxButton.OK, MessageBoxImage.Information, this);
         }
         catch (Exception ex)
         {
@@ -322,9 +377,36 @@ public partial class MainWindow : Window
 
         TabApps.ApplyAppSelection(profile.Apps);
         await TabTweaks.ApplyTweakSelectionAsync(profile.Tweaks);
-        LogService.Log(L10n.T("profile.loaded", profile.Apps.Count, profile.Tweaks.Count));
-        ThemedMessageBox.Show(L10n.T("profile.loaded", profile.Apps.Count, profile.Tweaks.Count),
-            L10n.T("profile.title"), MessageBoxButton.OK, MessageBoxImage.Information, this);
+        TabBloat.ApplyBloatSelection(profile.Bloat);
+
+        var summary = L10n.T("profile.loaded", profile.Apps.Count, profile.Tweaks.Count, profile.Bloat.Count);
+        LogService.Log(summary);
+        ThemedMessageBox.Show(summary, L10n.T("profile.title"),
+            MessageBoxButton.OK, MessageBoxImage.Information, this);
+    }
+
+    /// <summary>Открывает каталог с приложением, которое устраняет найденную проблему.</summary>
+    private async void OnHealthFixRequested(string appId)
+    {
+        MainTabs.SelectedItem = TabApps.Parent;
+        await TabApps.SelectCatalogAppAsync(appId);
+    }
+
+    /// <summary>Отчёт о работе за сеанс: пишется в HTML и открывается в браузере.</summary>
+    private void BtnReport_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = ReportService.WriteHtml();
+            LogService.Log(L10n.T("report.saved", path));
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(L10n.T("report.error", ex.Message));
+            ThemedMessageBox.Show(L10n.T("report.error", ex.Message), L10n.T("report.title"),
+                MessageBoxButton.OK, MessageBoxImage.Error, this);
+        }
     }
 
     private void BtnOpenLog_Click(object sender, RoutedEventArgs e)

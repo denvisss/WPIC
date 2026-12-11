@@ -15,7 +15,11 @@ public partial class DriversTab : UserControl
     private bool _netBusy;
     private bool _loadingPack;
     private bool _backupBusy;
-    private bool _loaded;
+    private bool _packLoaded;
+    /// <summary>Идёт поиск в удалённом каталоге паков (одновременно только один).</summary>
+    private bool _remoteLookup;
+    /// <summary>Пак из удалённого каталога, который закрывает найденное устройство.</summary>
+    private RemotePack? _remotePack;
     private readonly IDisposable _languageSubscription;
 
     private sealed class NetDeviceVm : ObservableObject
@@ -31,11 +35,14 @@ public partial class DriversTab : UserControl
         InitializeComponent();
         Loaded += async (_, _) =>
         {
-            // Loaded срабатывает при каждом возврате на вкладку: без флага
-            // каждый раз заново сканировались бы диски и опрашивались устройства.
-            if (_loaded) return;
-            _loaded = true;
-            await RefreshPackAsync();
+            // Чтение пака — дорогая операция (индекс внешнего архива), её делаем один раз.
+            // Список сетевых устройств, наоборот, обновляем при каждом возврате на вкладку:
+            // адаптер могли подключить или драйвер установить, пока вкладка была закрыта.
+            if (!_packLoaded)
+            {
+                _packLoaded = true;
+                await RefreshPackAsync();
+            }
             await DetectProblemsAsync();
         };
         _languageSubscription = L10n.SubscribeLanguageChanged(this, OnLanguageChanged);
@@ -52,11 +59,13 @@ public partial class DriversTab : UserControl
     {
         if (_netBusy) return;
         var index = _index ?? new DriverPackIndex();
+        var devices = await Task.Run(DriverPackService.GetNetworkDevices);
         var problems = await Task.Run(() => DriverPackService.FindProblemNetDevices(
-            DriverPackService.GetNetworkDevices(), index, DriverPackService.IsWindows11));
+            devices, index, DriverPackService.IsWindows11));
         if (problems.Count == 0)
         {
             ListNetDevices.Visibility = Visibility.Collapsed;
+            BtnRemotePack.Visibility = Visibility.Collapsed;
             TxtOfflineStatus.Text = L10n.T("drivers.offline.none");
             return;
         }
@@ -69,8 +78,79 @@ public partial class DriversTab : UserControl
         }).ToList();
         ListNetDevices.Visibility = Visibility.Visible;
         TxtOfflineStatus.Text = L10n.T("drivers.offline.detected", problems.Count);
+
+        // Встроенный пак не покрыл устройство: проверяем удалённый каталог паков.
+        var uncovered = problems.Where(p => p.Candidates.Count == 0).SelectMany(p => p.Device.Hwids).ToList();
+        if (uncovered.Count > 0) _ = LookupRemotePackAsync(uncovered);
     }
 
+    /// <summary>
+    /// Удалённый каталог паков: если устройство покрыто паком, которого нет локально,
+    /// предлагаем его скачать. Каталог необязателен — без сети просто ничего не покажем.
+    /// </summary>
+    private async Task LookupRemotePackAsync(List<string> hwids)
+    {
+        if (_remoteLookup) return;
+        _remoteLookup = true;
+        try
+        {
+            var pack = await RemoteDriverIndex.FindAsync(hwids, DriverPackService.IsWindows11);
+            _remotePack = pack;
+            if (pack == null)
+            {
+                BtnRemotePack.Visibility = Visibility.Collapsed;
+                return;
+            }
+            BtnRemotePack.Content = L10n.T("drivers.remote.download", pack.Title,
+                Math.Round(pack.SizeBytes / 1024.0 / 1024));
+            BtnRemotePack.Visibility = Visibility.Visible;
+            TxtOfflineStatus.Text = L10n.T("drivers.remote.found", pack.Title, pack.MatchingDrivers);
+        }
+        catch (Exception ex)
+        {
+            // каталог паков не критичен: устройство всё равно можно закрыть вручную
+            LogService.Log(L10n.T("drivers.remote.unavailable", ex.Message));
+        }
+        finally
+        {
+            _remoteLookup = false;
+        }
+    }
+
+    private async void BtnRemotePack_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remotePack == null || _netBusy) return;
+        // Папку выбираем тем же диалогом, что и для локального пака: он уже проверен на практике.
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = L10n.T("drivers.remote.pickFolder") };
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        var dir = dialog.FolderName;
+        if (string.IsNullOrWhiteSpace(dir)) return;
+
+        BtnRemotePack.IsEnabled = false;
+        try
+        {
+            var progress = new Progress<double>(p =>
+                TxtOfflineStatus.Text = L10n.T("drivers.remote.downloading", (int)p));
+            var archive = await RemoteDriverIndex.DownloadAsync(_remotePack, dir, progress);
+            LogService.Log(L10n.T("drivers.remote.downloaded", archive));
+            TxtOfflineStatus.Text = L10n.T("drivers.remote.downloaded", Path.GetFileName(archive));
+            BtnRemotePack.Visibility = Visibility.Collapsed;
+            ThemedMessageBox.Show(L10n.T("drivers.remote.manualHint", archive),
+                L10n.T("drivers.offline.title"), MessageBoxButton.OK, MessageBoxImage.Information,
+                Window.GetWindow(this));
+        }
+        catch (Exception ex)
+        {
+            LogService.Log(ex.Message);
+            TxtOfflineStatus.Text = ex.Message;
+            ThemedMessageBox.Show(ex.Message, L10n.T("drivers.offline.title"),
+                MessageBoxButton.OK, MessageBoxImage.Warning, Window.GetWindow(this));
+        }
+        finally
+        {
+            BtnRemotePack.IsEnabled = true;
+        }
+    }
     public async Task UsePackAsync(string dir)
     {
         var settings = SettingsService.Load();

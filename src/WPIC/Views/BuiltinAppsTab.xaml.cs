@@ -17,6 +17,9 @@ public partial class BuiltinAppsTab : UserControl
     private const string AllCategories = "*";
     private readonly IDisposable _languageSubscription;
 
+    /// <summary>Выбор из профиля, пришедший до загрузки списка приложений.</summary>
+    private HashSet<string>? _pendingBloatSelection;
+
     public BuiltinAppsTab()
     {
         InitializeComponent();
@@ -28,6 +31,33 @@ public partial class BuiltinAppsTab : UserControl
             BuildControls();
             await LoadAsync();
         };
+    }
+
+    /// <summary>Пакеты отмеченных к удалению приложений — для сохранения профиля.</summary>
+    public IReadOnlyList<string> SelectedBloatIds =>
+        _items.Where(i => i.IsSelected && i.IsInstalled && i.CanSelect)
+              .Select(i => i.PackageName)
+              .ToList();
+
+    /// <summary>
+    /// Отмечает приложения из профиля. До загрузки списка выбор запоминается:
+    /// профиль можно загрузить раньше, чем вкладка успела прочитать пакеты.
+    /// </summary>
+    public void ApplyBloatSelection(IEnumerable<string> packageNames)
+    {
+        var ids = new HashSet<string>(packageNames, StringComparer.OrdinalIgnoreCase);
+        if (!_loaded || _items.Count == 0)
+        {
+            _pendingBloatSelection = ids;
+            return;
+        }
+        ApplyBloatSelectionCore(ids);
+    }
+
+    private void ApplyBloatSelectionCore(HashSet<string> ids)
+    {
+        foreach (var item in _items)
+            item.IsSelected = item.IsInstalled && item.CanSelect && ids.Contains(item.PackageName);
     }
 
     /// <summary>Обновляет подписи и группировку при смене языка интерфейса.</summary>
@@ -46,25 +76,38 @@ public partial class BuiltinAppsTab : UserControl
                      .OfType<Models.BloatEntry>())
         {
             if (categories.Any(c => c.Key == entry.Category)) continue;
-            var key = "bloat.cat." + entry.Category;
-            var text = L10n.T(key);
-            categories.Add(new CategoryOption(entry.Category, text == key ? entry.Category : text));
+            categories.Add(new CategoryOption(entry.Category, CategoryTitle(entry.Category)));
         }
 
+        // Категории по алфавиту: список длинный, искать глазами в случайном порядке неудобно.
+        var ordered = categories.Skip(1)
+            .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        ordered.Insert(0, categories[0]);
+
         CmbCategory.DisplayMemberPath = nameof(CategoryOption.Name);
-        CmbCategory.ItemsSource = categories;
+        CmbCategory.ItemsSource = ordered;
         CmbCategory.SelectedIndex = 0;
 
+        // Наборы берутся из каталога: список в интерфейсе не должен расходиться с файлом.
         var presets = new List<PresetOption> { new("", L10n.T("bloat.preset.none")) };
-        foreach (var key in new[] { "news", "xbox", "games", "oem", "thirdparty" })
+        foreach (var preset in BuiltinAppService.Presets)
         {
-            var text = L10n.T("bloat.preset." + key);
-            presets.Add(new PresetOption(key, text == "bloat.preset." + key ? key : text));
+            var key = "bloat.preset." + preset.Key;
+            var text = L10n.T(key);
+            presets.Add(new PresetOption(preset.Key, text == key ? preset.Key : text));
         }
         // DisplayMemberPath задаётся до ItemsSource: иначе ComboBox успевает показать ToString().
         CmbPreset.DisplayMemberPath = nameof(PresetOption.Name);
         CmbPreset.ItemsSource = presets;
         CmbPreset.SelectedIndex = 0;
+    }
+
+    private static string CategoryTitle(string category)
+    {
+        var key = "bloat.cat." + category;
+        var text = L10n.T(key);
+        return text == key ? category : text;
     }
 
     private sealed record CategoryOption(string Key, string Name)
@@ -96,6 +139,20 @@ public partial class BuiltinAppsTab : UserControl
         ApplyView();
     }
 
+    private void ChkUncatalogued_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loaded) ApplyView();
+    }
+
+    /// <summary>Сколько приложений на машине не описано в каталоге — счётчик на фильтре.</summary>
+    private void UpdateUncataloguedCount()
+    {
+        var count = _items.Count(i => i.IsUncatalogued);
+        ChkUncatalogued.Content = L10n.T("bloat.uncatalogued", count);
+        ChkUncatalogued.IsEnabled = count > 0;
+        ChkUncatalogued.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private async void BtnApplyPreset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
@@ -117,14 +174,17 @@ public partial class BuiltinAppsTab : UserControl
             return;
         }
 
-        // Отмечаем только то, что разрешено; опасное перечисляем отдельно.
+        // Отмечаем только то, что разрешено; системное и рискованное перечисляем отдельно.
         foreach (var item in _items) item.IsSelected = false;
         foreach (var item in selectable) item.IsSelected = true;
 
-        var blocked = affected.Where(i => !i.CanSelect).Select(i => "• " + i.Name).ToList();
+        var blocked = affected.Where(i => i.IsBlocked).Select(i => "• " + i.Name).ToList();
+        var risky = affected.Where(i => i.NeedsPermission).Select(i => "• " + i.Name).ToList();
         var text = L10n.T("bloat.preset.selected", preset.Name, selectable.Count);
         if (blocked.Count > 0)
-            text += "\n\n" + L10n.T("bloat.preset.blocked", blocked.Count) + "\n" + string.Join("\n", blocked.Take(8));
+            text += "\n\n" + L10n.T("bloat.preset.systemBlocked", blocked.Count) + "\n" + string.Join("\n", blocked.Take(8));
+        if (risky.Count > 0)
+            text += "\n\n" + L10n.T("bloat.preset.riskySkipped", risky.Count) + "\n" + string.Join("\n", risky.Take(8));
         LogService.Log(L10n.T("bloat.log.preset", preset.Key, selectable.Count));
         ThemedMessageBox.Show(text, L10n.T("bloat.title"), MessageBoxButton.OK, MessageBoxImage.Information,
             Window.GetWindow(this));
@@ -142,9 +202,17 @@ public partial class BuiltinAppsTab : UserControl
         try
         {
             var apps = await Task.Run(() => BuiltinAppService.ListAsync());
-            var installedFamilies = new HashSet<string>(apps.Select(a => a.PackageFamilyName), StringComparer.OrdinalIgnoreCase);
+            // Программы вне Store не имеют семейства пакетов: их присутствие
+            // сопоставляется по идентификатору, иначе удалённые записи не отличались бы от установленных.
+            var installedFamilies = new HashSet<string>(
+                apps.Where(a => !a.IsWinget).Select(a => a.PackageFamilyName), StringComparer.OrdinalIgnoreCase);
+            var installedDesktop = new HashSet<string>(
+                apps.Where(a => a.IsWinget).Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
             var removed = BuiltinAppService.LoadRemoved()
-                .Where(r => BuiltinAppService.InCatalog(r.Name) && !installedFamilies.Contains(r.PackageFamilyName))
+                .Where(r => BuiltinAppService.InCatalog(r.Name) &&
+                            (r.IsWinget
+                                ? !installedDesktop.Contains(r.Name)
+                                : !installedFamilies.Contains(r.PackageFamilyName)))
                 .ToList();
             _items = apps.Select(a => new BuiltinAppVm(a))
                 .Concat(removed.Select(r => new BuiltinAppVm(r)))
@@ -152,11 +220,19 @@ public partial class BuiltinAppsTab : UserControl
             var allowUnsafe = ChkAllowUnsafe.IsChecked == true;
             foreach (var item in _items) item.AllowUnsafe = allowUnsafe;
 
-            // Приложения вне каталога показываем как «небезопасные»: мы не знаем, что это.
-            foreach (var unknown in _items.Where(i => i.Entry == null))
+            // Приложения вне каталога не удаляем: мы не знаем, что это и чем грозит удаление.
+            foreach (var unknown in _items.Where(i => i.IsUncatalogued))
                 LogService.Log(L10n.T("bloat.log.uncatalogued", unknown.PackageName));
 
             ApplyView();
+            UpdateUncataloguedCount();
+            // Профиль мог быть загружен до того, как список приложений прочитался.
+            if (_pendingBloatSelection != null)
+            {
+                var pending = _pendingBloatSelection;
+                _pendingBloatSelection = null;
+                ApplyBloatSelectionCore(pending);
+            }
             LogService.Log(L10n.T("bloat.log.loaded", apps.Count, removed.Count));
         }
         catch (Exception ex)
@@ -176,15 +252,19 @@ public partial class BuiltinAppsTab : UserControl
         var view = (ListCollectionView)CollectionViewSource.GetDefaultView(_items);
         var search = TxtSearch.Text.Trim();
         var category = (CmbCategory.SelectedItem as CategoryOption)?.Key ?? AllCategories;
+        var onlyUncatalogued = ChkUncatalogued.IsChecked == true;
         view.Filter = o =>
         {
             var vm = (BuiltinAppVm)o;
+            if (onlyUncatalogued && !vm.IsUncatalogued) return false;
             if (category != AllCategories && vm.Category != category) return false;
             if (search.Length == 0) return true;
+            // Ищем и по описанию: пользователь помнит «новости» или «игры», а не имя пакета.
             return vm.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
                    vm.PackageName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
                    vm.CategoryName.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-                   vm.Warning.Contains(search, StringComparison.CurrentCultureIgnoreCase);
+                   vm.About.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+                   vm.Impact.Contains(search, StringComparison.CurrentCultureIgnoreCase);
         };
         view.GroupDescriptions.Clear();
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(BuiltinAppVm.Group)));
@@ -213,11 +293,13 @@ public partial class BuiltinAppsTab : UserControl
             L10n.T("bloat.provisioned.option"), out var removeProvisioned);
         if (confirm != MessageBoxResult.Yes) return;
 
-        // Опасные пакеты перечисляем ещё раз прямо перед удалением.
-        var unsafePicked = selected.Where(i => i.IsUnsafe).Select(i => "• " + i.Name).ToList();
-        if (unsafePicked.Count > 0 &&
+        // Рискованные пакеты перечисляем ещё раз прямо перед удалением, вместе с последствием.
+        var riskyPicked = selected.Where(i => i.NeedsPermission)
+            .Select(i => "• " + i.Name + (i.HasImpact ? " — " + i.Impact : ""))
+            .ToList();
+        if (riskyPicked.Count > 0 &&
             ThemedMessageBox.Show(L10n.T("bloat.unsafe.finalConfirm",
-                    unsafePicked.Count, string.Join("\n", unsafePicked.Take(10))),
+                    riskyPicked.Count, string.Join("\n", riskyPicked.Take(10))),
                 L10n.T("bloat.unsafe.title"), MessageBoxButton.YesNo, MessageBoxImage.Stop, Window.GetWindow(this))
             != MessageBoxResult.Yes) return;
 

@@ -27,7 +27,7 @@ WPIC prepares a freshly installed Windows 10/11 (x64) for real use: it brings th
 - 🧭 **Environment panel** — a bar above the tabs shows the state of winget, Microsoft Store and the NIC driver, each with its own button: install winget with or without the Store (payload is downloaded from official Microsoft sources and verified by SHA-256), restore the Store, update winget, or match a NIC driver from a pack.
 - 🗂 **App catalog & winget search** — the *Installing apps* tab opens a curated catalog of 49 popular apps in 7 sections with real app icons, version chips and colored install status; *Popular* is pinned at the top and every section collapses with a click. That is only a starting point: the built-in search installs **any** package from the entire winget repository. Versions and install statuses refresh from winget at startup; multi-select, one install button.
 - 🛠 **65 system tweaks** — six collapsible icon categories, collapsed by default, per-category *Select all*, risk dots, automatic registry snapshot, one-click undo.
-- 🧹 **Built-in app removal** — 182 curated UWP apps from `configs/bloat.json` in three tiers: **safe** (removable), **optional** (your call) and **unsafe** (blocked — Store, Edge, winget, search, Start menu, codecs, Xbox identity). Every unsafe entry explains what breaks, and selecting one requires an explicit *Allow removing unsafe apps* mode plus a second confirmation. Category filter, sets (*News*, *Xbox*, *Games*, *OEM utilities*, *Preinstalled third-party*), verified removal, optional provisioned cleanup, restore from the Windows image.
+- 🧹 **Built-in app removal** — 203 curated apps from `configs/bloat.json` in four tiers: **recommended** (nothing breaks), **optional** (your call, the app is replaceable), **caution** (breaks a specific scenario — recorded per app) and **system** (blocked for good: Store, winget, Defender UI, search, shell, codecs). Every row shows what the app is and what happens if you remove it; system entries can never be selected. Category filter, sets (*Ads*, *Games*, *Xbox*, *Social*, *Third-party*, *OEM utilities*), verified removal, optional provisioned cleanup, restore. Edge and OneDrive are desktop programs: they are detected and removed through winget.
 - 🩺 **System health** — activation, free disk space, pending reboot, .NET Framework 4.8 / .NET 8 desktop runtime and devices with driver errors, on one panel.
 - 🧰 **winget uninstall & driver rollback** — remove any package straight from search results, and drop a third-party driver from the Windows store when a fresh one broke a device.
 - ⬆️ **Self-update** — GitHub releases are checked at startup; the update installs in place from Settings.
@@ -50,9 +50,9 @@ Download from [GitHub Releases](https://github.com/denvisss/WPIC/releases/latest
 
 | Artifact | Size | Contents |
 |---|---|---|
-| `WPIC_1.3.1-full.exe` (also `.zip`) | 302.0 MiB | Inno Setup installer: app + embedded LAN/Wi-Fi driver pack — for a clean machine without network: install, open *Drivers*, press one button |
-| `WPIC_1.3.1-lite.exe` (also `.zip`) | 59.0 MiB | The same installer without the driver pack |
-| `WPIC_1.3.1-portable.exe` (also `.zip`) | 64.0 MiB | Single-file app, no installer — a USB toolkit, pair it with any compatible driver pack |
+| `WPIC_1.4.0-full.exe` (also `.zip`) | 302.0 MiB | Inno Setup installer: app + embedded LAN/Wi-Fi driver pack — for a clean machine without network: install, open *Drivers*, press one button |
+| `WPIC_1.4.0-lite.exe` (also `.zip`) | 59.0 MiB | The same installer without the driver pack |
+| `WPIC_1.4.0-portable.exe` (also `.zip`) | 64.0 MiB | Single-file app, no installer — a USB toolkit, pair it with any compatible driver pack |
 
 Windows 10 (1809+) / 11 x64, administrator rights; the .NET runtime is embedded, internet is needed only for app installation from winget.
 
@@ -64,6 +64,8 @@ The *Drivers* tab finds adapterless NIC/Wi-Fi devices automatically and offers *
 - **External pack** — a folder with `Drivers\*.7z` and `Index\DIA\*.txt`; WPIC builds the index itself and keeps only the newest version per device.
 
 A pack folder (or any file inside it) can be **drag & drop**ped onto the window. Packs are auto-searched next to the exe, in every local drive root and on removable media.
+
+If the adapter is not covered by any local pack, the app consults a remote pack catalog (`catalog/drivers.json`): it names the pack that matches the hardware ID and offers to download it, verifying the SHA-256 from the manifest. `build\make-driver-index.ps1` builds that manifest for a pack folder.
 
 ## ⚙️ Customization (no rebuild needed)
 
@@ -81,16 +83,43 @@ A pack folder (or any file inside it) can be **drag & drop**ped onto the window.
 
 Tweak actions: `registry` (original value and its real type are saved automatically), `systemParameter` (`animations`, `stickyKeysHotkey`, `filterKeysHotkey`) and `command` (cmd command with `undoCommand`). `minBuild`/`maxBuild` and `editions` limit applicability.
 
-`configs/bloat.json` holds the built-in app catalog: `{"apps": [{"id": "Microsoft.BingNews", "tier": "safe", "category": "news"}], "presets": [{"key": "news", "ids": [...]}]}`. `tier` is `safe`, `optional` or `unsafe`; an `unsafe` entry needs a `note` explaining what breaks. The file is editable next to the exe and embedded as a fallback.
+`configs/bloat.json` holds the built-in app catalog (format version 2):
 
-**Automatic run** — apply a profile from the command line, without touching the UI:
+```json
+{
+  "id": "Microsoft.BingNews", "name": "Новости Bing", "nameEn": "Bing News",
+  "about": "Лента новостей Microsoft с рекламой.", "aboutEn": "Microsoft news feed with ads.",
+  "impact": "Новости останутся доступны в браузере.", "impactEn": "News stay available in the browser.",
+  "tier": "recommended", "category": "ads", "os": ["win10", "win11"], "removal": "appx"
+}
+```
+
+`tier` is `recommended`, `optional`, `caution` or `system`; `system` entries cannot be selected at all, `caution` needs the permission toggle and carries a mandatory `impact`. `os` limits an entry to Windows 10 or 11, `removal` is `appx` or `winget` (desktop programs such as Edge and OneDrive). The file is editable next to the exe and embedded as a fallback; a catalog without `version: 2` is ignored in favour of the built-in one.
+
+**Automatic run** — apply a profile from the command line. The plan is shown and confirmed in the window before anything changes; `--dry-run` stops at the plan:
 
 ```
 WindowsPostInstallClient.exe --profile=office.json          # apply the profile
 WindowsPostInstallClient.exe --profile=office.json --dry-run # show the plan only
 ```
 
-The plan lists the apps and tweaks that will change, so an unfamiliar machine can be checked before anything is applied.**Setup profiles** are stored in `%LOCALAPPDATA%\WPIC\profiles\` by default: `{"name": "...", "apps": ["firefox", "vlc"], "tweaks": ["show-file-extensions"]}`. Use the *Profile* button in the header to save or load one; unknown identifiers are ignored on load.
+The plan lists the apps, tweaks and built-in apps that will change, so an unfamiliar machine can be checked before anything is applied.
+
+**Setup profiles** are stored in `%LOCALAPPDATA%\WPIC\profiles\` by default: `{"name": "...", "apps": ["firefox"], "tweaks": ["show-file-extensions"], "bloat": ["Microsoft.BingNews"]}`. Use the *Profile* button in the header to save or load one; unknown identifiers are ignored on load. The same menu exports the selected apps as a winget configuration file (`configuration.dsc.yaml`) that `winget configure` can apply without this app.
+
+## 🔄 Catalog updates
+
+The app and tweak catalogs can be refreshed without a new release. *Settings → Update catalog* downloads `catalog/manifest.json`, and every file is accepted only when its SHA-256 matches and its content parses — a damaged or substituted download cannot replace the catalog. The previous file is kept as `*.bak` next to the new one, and changes apply at the next start.
+
+To publish a catalog change: edit `src/WPIC/configs/*.json`, run `build\make-catalog.ps1`, commit `catalog\`. CI fails if `catalog\` drifts from `configs\`.
+
+## 🧾 Activity report
+
+The *Report* button in the log header writes a self-contained HTML file to `%LOCALAPPDATA%\WPIC\`: what was installed, upgraded, removed, applied and which drivers were installed, with the result of each action and a summary of successes and failures. The report contains no external styles or scripts, so it can be attached to a work order or sent to a customer.
+
+## 🩺 Health panel → catalog
+
+Checks that have a known fix show an *Install* button: the missing .NET runtime is selected in the catalog, ready to install. The check reports the problem and offers the action in one place.
 
 ## 🔨 Building from source
 
@@ -116,7 +145,7 @@ dotnet test tests\WPIC.Tests\WPIC.Tests.csproj
 
 ## ✅ Verification
 
-273 xUnit tests (catalog contract, winget parsing, tweak engine, driver index, localization) plus six offscreen WPF harnesses that drive the real views: catalog rendering and batch install, tweak expanders/select-all/apply/undo on an isolated registry key, winget banner states, pack drag & drop and index-in-archive loading, driver export progress panel states, bloat removal tiers and the system health panel. Run them all with `pwsh -File build\verification\run-harnesses.ps1`.
+309 xUnit tests (catalog contract, winget parsing, tweak engine, driver index, localization) plus six offscreen WPF harnesses that drive the real views: catalog rendering and batch install, tweak expanders/select-all/apply/undo on an isolated registry key, winget banner states, pack drag & drop and index-in-archive loading, driver export progress panel states, bloat removal tiers and the system health panel. Run them all with `pwsh -File build\verification\run-harnesses.ps1`.
 
 ## 📜 License
 
@@ -140,7 +169,7 @@ WPIC готовит чистую Windows 10/11 (x64) к работе: подни
 - 🧭 **Панель окружения** — полоса над вкладками показывает состояние winget, Microsoft Store и драйвера сетевой карты; у каждого свой пункт: установка winget с магазином или без (пак скачивается из официальных источников Microsoft и проверяется по SHA-256), восстановление магазина, обновление winget или подбор драйвера NIC из пака.
 - 🗂 **Каталог и поиск winget** — вкладка «Установка приложений» открывает курируемый каталог из 49 популярных приложений в 7 разделах с настоящими иконками, чипами версий и цветным статусом установки; «Популярное» закреплено сверху, любой раздел сворачивается кликом. Это только отправная точка: встроенный поиск устанавливает **любое** приложение из всего репозитория winget. Версии и статусы установки обновляются из winget при каждом запуске; мультивыбор, одна кнопка установки.
 - 🛠 **65 твиков** — шесть раскрываемых категорий с иконками, свёрнутые по умолчанию, «выбрать все» по категории, точки риска, снимок реестра до применения, откат одной кнопкой.
-- 🧹 **Удаление встроенных приложений** — 182 курируемых UWP-приложения из `configs/bloat.json` в трёх уровнях: **безопасно** (удаляется), **по желанию** и **заблокировано** (Магазин, Edge, winget, поиск, меню Пуск, кодеки, вход Xbox). У каждой опасной записи написано, что именно сломается, а чтобы её выбрать, нужно включить режим «Разрешить удаление опасных приложений» и подтвердить ещё раз. Фильтр по категориям, наборы («Новости», «Xbox», «Игры», «Утилиты производителей ПК», «Предустановленный сторонний софт»), проверка факта удаления, опциональная очистка provisioned-пакетов, восстановление из образа Windows.
+- 🧹 **Удаление встроенных приложений** — 203 курируемых приложения из `configs/bloat.json` в четырёх уровнях: **безопасно** (ничего не ломается), **по желанию** (решение осознанное, приложение заменяемо), **осторожно** (ломает конкретный сценарий — написано у каждой записи) и **не удалять** (заблокировано навсегда: Магазин, winget, Безопасность Windows, поиск, оболочка, кодеки). В каждой строке написано, что это за приложение и что произойдёт при удалении; системные записи выбрать нельзя. Фильтр по категориям, наборы («Реклама», «Игры», «Xbox», «Соцсети и стриминг», «Сторонний софт», «Утилиты производителей ПК»), проверка факта удаления, опциональная очистка provisioned-пакетов, восстановление. Edge и OneDrive — отдельные программы: они определяются и удаляются через winget.
 - 🩺 **Состояние системы** — активация, свободное место, ожидающая перезагрузка, .NET Framework 4.8 / среда выполнения .NET 8 и устройства с ошибкой драйвера на одной панели.
 - 🧰 **Удаление через winget и откат драйвера** — удалить любой пакет прямо из результатов поиска и убрать сторонний драйвер из хранилища Windows, если новый сломал устройство.
 - ⬆️ **Самообновление** — проверка релизов GitHub при запуске, установка поверх из настроек.
@@ -163,9 +192,9 @@ WPIC готовит чистую Windows 10/11 (x64) к работе: подни
 
 | Артефакт | Размер | Содержимое |
 |---|---|---|
-| `WPIC_1.3.1-full.exe` (и `.zip`) | 302.0 МиБ | Установщик Inno Setup: приложение + встроенный пак драйверов LAN/Wi-Fi — для чистой машины без сети: установил, открыл «Драйверы», одна кнопка |
-| `WPIC_1.3.1-lite.exe` (и `.zip`) | 59.0 МиБ | Тот же установщик без пака драйверов |
-| `WPIC_1.3.1-portable.exe` (и `.zip`) | 64.0 МиБ | Портативный exe без установщика — для флешки, в связке с любым совместимым паком |
+| `WPIC_1.4.0-full.exe` (и `.zip`) | 302.0 МиБ | Установщик Inno Setup: приложение + встроенный пак драйверов LAN/Wi-Fi — для чистой машины без сети: установил, открыл «Драйверы», одна кнопка |
+| `WPIC_1.4.0-lite.exe` (и `.zip`) | 59.0 МиБ | Тот же установщик без пака драйверов |
+| `WPIC_1.4.0-portable.exe` (и `.zip`) | 64.0 МиБ | Портативный exe без установщика — для флешки, в связке с любым совместимым паком |
 
 Windows 10 (1809+) / 11 x64, права администратора; .NET встроен, интернет нужен только для установки приложений через winget.
 
@@ -177,6 +206,8 @@ Windows 10 (1809+) / 11 x64, права администратора; .NET вс�
 - **внешний пак** — папка с `Drivers\*.7z` и `Index\DIA\*.txt`; индекс строится автоматически, остаются только новейшие версии на устройство.
 
 Папку пака (или любой файл внутри неё) можно **перетащить** на окно. Автопоиск: рядом с exe, в корне локальных дисков и на съёмных носителях.
+
+Если адаптер не покрыт ни одним локальным паком, приложение смотрит удалённый каталог паков (`catalog/drivers.json`): называет пак, подходящий по hardware ID, и предлагает его скачать, сверяя SHA-256 из манифеста. Манифест собирает `build\make-driver-index.ps1` по папке с паками.
 
 ## ⚙️ Настройка без пересборки
 
@@ -194,16 +225,43 @@ Windows 10 (1809+) / 11 x64, права администратора; .NET вс�
 
 Действия твиков: `registry` (исходное значение и тип сохраняются автоматически), `systemParameter` (`animations`, `stickyKeysHotkey`, `filterKeysHotkey`), `command` (команда cmd с `undoCommand`). `minBuild`/`maxBuild` и `editions` ограничивают применимость.
 
-`configs/bloat.json` — каталог встроенных приложений: `{"apps": [{"id": "Microsoft.BingNews", "tier": "safe", "category": "news"}], "presets": [{"key": "news", "ids": [...]}]}`. `tier` — `safe`, `optional` или `unsafe`; у записи `unsafe` обязателен `note` с объяснением, что сломается. Файл можно править рядом с exe, встроенная копия используется как запасная.
+`configs/bloat.json` — каталог встроенных приложений (версия формата 2):
 
-**Автоматический прогон** — применить профиль из командной строки, не трогая интерфейс:
+```json
+{
+  "id": "Microsoft.BingNews", "name": "Новости Bing", "nameEn": "Bing News",
+  "about": "Лента новостей Microsoft с рекламой.", "aboutEn": "Microsoft news feed with ads.",
+  "impact": "Новости останутся доступны в браузере.", "impactEn": "News stay available in the browser.",
+  "tier": "recommended", "category": "ads", "os": ["win10", "win11"], "removal": "appx"
+}
+```
+
+`tier` — `recommended`, `optional`, `caution` или `system`; записи `system` выбрать нельзя вообще, `caution` требует включить разрешение и обязательно содержит `impact`. `os` ограничивает запись Windows 10 или 11, `removal` — `appx` или `winget` (программы вроде Edge и OneDrive). Файл можно править рядом с exe, встроенная копия используется как запасная; каталог без `version: 2` игнорируется в пользу встроенного.
+
+**Автоматический прогон** — применить профиль из командной строки. Перед изменениями план показывается и подтверждается в окне; `--dry-run` останавливается на плане:
 
 ```
 WindowsPostInstallClient.exe --profile=office.json          # применить профиль
 WindowsPostInstallClient.exe --profile=office.json --dry-run # только показать план
 ```
 
-План перечисляет приложения и твики, которые изменятся, — на незнакомой машине можно сначала посмотреть, а потом применять.**Профили настройки** по умолчанию лежат в `%LOCALAPPDATA%\WPIC\profiles\`: `{"name": "...", "apps": ["firefox", "vlc"], "tweaks": ["show-file-extensions"]}`. Сохранить и загрузить профиль можно кнопкой «Профиль» в шапке; неизвестные идентификаторы при загрузке игнорируются.
+План перечисляет приложения, твики и встроенные приложения, которые изменятся, — на незнакомой машине можно сначала посмотреть, а потом применять.
+
+**Профили настройки** по умолчанию лежат в `%LOCALAPPDATA%\WPIC\profiles\`: `{"name": "...", "apps": ["firefox"], "tweaks": ["show-file-extensions"], "bloat": ["Microsoft.BingNews"]}`. Сохранить и загрузить профиль можно кнопкой «Профиль» в шапке; неизвестные идентификаторы при загрузке игнорируются. В том же меню профиль экспортируется в файл конфигурации winget (`configuration.dsc.yaml`), который применяется командой `winget configure` без этого приложения.
+
+## 🔄 Обновление каталога
+
+Каталоги приложений и твиков обновляются без выпуска новой версии. «Настройки» → «Обновить каталог» скачивает `catalog/manifest.json`, и каждый файл принимается только при совпадении SHA-256 и успешном разборе — повреждённая или подменённая загрузка не может заменить каталог. Предыдущий файл сохраняется рядом как `*.bak`, изменения применяются при следующем запуске.
+
+Чтобы опубликовать изменение каталога: поправить `src/WPIC/configs/*.json`, запустить `build\make-catalog.ps1`, закоммитить `catalog\`. CI падает, если `catalog\` разошёлся с `configs\`.
+
+## 🧾 Отчёт о работе
+
+Кнопка «Отчёт» в заголовке журнала пишет самодостаточный HTML в `%LOCALAPPDATA%\WPIC\`: что установлено, обновлено, удалено, применено и какие драйверы поставлены, с результатом каждого действия и сводкой успехов и ошибок. Внешних стилей и скриптов в файле нет, поэтому его можно приложить к акту или отправить заказчику.
+
+## 🩺 Панель состояния → каталог
+
+У проверок, для которых есть готовое решение, появляется кнопка «Установить»: недостающий рантайм .NET отмечается в каталоге и готов к установке. Проверка сообщает о проблеме и предлагает действие в одном месте.
 
 ## 🔨 Сборка
 

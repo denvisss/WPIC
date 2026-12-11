@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using WPIC.Models;
 using WPIC.Services;
 using Xunit;
 
@@ -64,11 +65,13 @@ public class ConfigIntegrityTests
     public void BloatConfig_EveryEntryHasTierAndCategory()
     {
         var catalog = ConfigService.LoadBloat();
-        var tiers = new[] { "safe", "optional", "unsafe" };
         foreach (var entry in catalog.Apps)
         {
-            Assert.Contains(entry.Tier, tiers);
+            Assert.Contains(entry.NormalizedTier, BloatTier.All);
             Assert.False(string.IsNullOrWhiteSpace(entry.Category));
+            // Формат каталога 2: у записи есть понятное название и последствие удаления.
+            Assert.False(string.IsNullOrWhiteSpace(entry.Name));
+            Assert.False(string.IsNullOrWhiteSpace(entry.Impact));
         }
     }
 

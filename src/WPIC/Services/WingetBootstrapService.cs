@@ -262,7 +262,10 @@ public static class WingetBootstrapService
             ct,
             log is null ? null : log.Report,
             Encoding.UTF8,
-            errorPrefix: "  [!] ");
+            errorPrefix: "  [!] ",
+            // Установка пакетов winget на медленном канале идёт дольше обычного запроса.
+            timeout: ProcessRunner.InstallTimeout,
+            idleTimeout: ProcessRunner.InstallIdleTimeout);
         var ok = result.ExitCode == 0 &&
                  result.Lines.Any(l => l.Contains("WPIC-BOOTSTRAP-OK", StringComparison.Ordinal)) &&
                  await WingetService.IsAvailableAsync();

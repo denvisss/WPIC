@@ -30,6 +30,17 @@ jobs:
       - name: Build (Release, без предупреждений как ошибка)
         run: dotnet build src\WPIC\WPIC.csproj -c Release --nologo -warnaserror
 
+      # catalog\ — то, что приложение скачивает как обновление каталога.
+      # Если он разошёлся с configs\, пользователи получат старый список.
+      - name: Каталог обновлений совпадает с конфигами
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File build\make-catalog.ps1
+          git diff --exit-code -- catalog
+          if ($LASTEXITCODE -ne 0) {
+            throw 'catalog\ не совпадает с src\WPIC\configs\: запустите build\make-catalog.ps1 и закоммитьте результат'
+          }
+
       # Офскрин-харнесы проверяют настоящие вкладки WPF: защиту от удаления
       # опасных приложений, фильтры, профили, панель состояния.
       - name: UI harnesses

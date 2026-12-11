@@ -13,13 +13,19 @@ public static class CatalogVersionService
 {
     private static readonly TimeSpan Ttl = TimeSpan.FromHours(24);
 
+    /// <summary>Пауза после неудачного обновления: без сети не долбим winget при каждом старте.</summary>
+    private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromMinutes(30);
+
     private static string CachePath => Path.Combine(LogService.DataDirectory, "catalog-versions.json");
 
-    public static Dictionary<string, string> LoadCache() => LoadCache(out _);
+    public static Dictionary<string, string> LoadCache() => LoadCache(out _, out _);
 
-    private static Dictionary<string, string> LoadCache(out DateTime fetchedUtc)
+    private static Dictionary<string, string> LoadCache(out DateTime fetchedUtc) => LoadCache(out fetchedUtc, out _);
+
+    private static Dictionary<string, string> LoadCache(out DateTime fetchedUtc, out DateTime attemptUtc)
     {
         fetchedUtc = DateTime.MinValue;
+        attemptUtc = DateTime.MinValue;
         try
         {
             if (File.Exists(CachePath))
@@ -28,6 +34,7 @@ public static class CatalogVersionService
                 if (cache?.Versions != null)
                 {
                     fetchedUtc = cache.FetchedUtc;
+                    attemptUtc = cache.AttemptUtc;
                     return new Dictionary<string, string>(cache.Versions, StringComparer.OrdinalIgnoreCase);
                 }
             }
@@ -39,9 +46,17 @@ public static class CatalogVersionService
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>Свеж ли кэш версий: если да, повторный обход winget не нужен.</summary>
-    public static bool IsCacheFresh() => LoadCache(out var fetchedUtc) is { Count: > 0 } &&
-                                        DateTime.UtcNow - fetchedUtc < Ttl;
+    /// <summary>
+    /// Свеж ли кэш версий: если да, повторный обход winget не нужен.
+    /// Учитывается и неудачная попытка: на машине без сети иначе каждый запуск
+    /// заново запускал бы десятки процессов `winget search`.
+    /// </summary>
+    public static bool IsCacheFresh()
+    {
+        var versions = LoadCache(out var fetchedUtc, out var attemptUtc);
+        if (versions.Count > 0 && DateTime.UtcNow - fetchedUtc < Ttl) return true;
+        return DateTime.UtcNow - attemptUtc < RetryAfterFailure;
+    }
 
     public static async Task RefreshAsync(
         IEnumerable<string> packageIds, Action<string, string> onVersion, CancellationToken ct = default)
@@ -49,7 +64,8 @@ public static class CatalogVersionService
         var ids = packageIds.Where(id => id.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (ids.Count == 0) return;
 
-        var versions = LoadCache();
+        var versions = LoadCache(out var previousFetched);
+        var queriesOk = 0;
         var succeeded = 0;
         using var gate = new SemaphoreSlim(5);
         var tasks = ids.Select(async id =>
@@ -60,6 +76,7 @@ public static class CatalogVersionService
                 var args = $"search --id \"{id.Replace("\"", "")}\" -e --accept-source-agreements --disable-interactivity";
                 var (code, lines) = await WingetService.RunAsync(args, null, ct);
                 if (code != 0) return;
+                Interlocked.Increment(ref queriesOk);
                 var version = ParseExactVersion(lines, id);
                 if (version == null || version.Length == 0) return;
                 lock (versions)
@@ -88,13 +105,20 @@ public static class CatalogVersionService
         {
             Dictionary<string, string> snapshot;
             lock (versions) snapshot = new Dictionary<string, string>(versions, StringComparer.OrdinalIgnoreCase);
-            // Время обновления меняется только если запросы действительно удались:
-            // иначе после сбоя сети кэш считался бы свежим на сутки и версии
-            // больше не обновлялись бы.
-            var fetched = succeeded > 0 ? DateTime.UtcNow : DateTime.MinValue;
+
+            // Метка времени обновляется только когда хотя бы один запрос действительно
+            // выполнился: иначе после сбоя сети кэш считался бы свежим на сутки.
+            // Но при полном провале прежняя метка сохраняется, а не сбрасывается в MinValue:
+            // иначе на машине без сети каждый запуск порождал бы десятки процессов winget.
+            var fetched = queriesOk > 0 ? DateTime.UtcNow : previousFetched;
             File.WriteAllText(CachePath, JsonSerializer.Serialize(
-                new VersionCache { FetchedUtc = fetched, Versions = snapshot }, Json.Options));
-            if (succeeded == 0)
+                new VersionCache
+                {
+                    FetchedUtc = fetched,
+                    AttemptUtc = DateTime.UtcNow,
+                    Versions = snapshot
+                }, Json.Options));
+            if (queriesOk == 0)
                 LogService.Log(L10n.T("winget.log.versionsFailed", ids.Count));
         }
         catch
@@ -122,6 +146,8 @@ public static class CatalogVersionService
     private sealed class VersionCache
     {
         public DateTime FetchedUtc { get; set; }
+        /// <summary>Время последней попытки обновления (успешной или нет).</summary>
+        public DateTime AttemptUtc { get; set; }
         public Dictionary<string, string> Versions { get; set; } = new();
     }
 }

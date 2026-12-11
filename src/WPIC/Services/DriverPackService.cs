@@ -153,7 +153,19 @@ public static class DriverPackService
         }
     }
 
+    /// <summary>Установка драйвера из пака. Результат попадает в отчёт о работе.</summary>
     public static async Task<(bool Ok, bool RebootRequired, string Message)> InstallAsync(
+        string packDir, DriverRow row, string deviceId, CancellationToken ct)
+    {
+        var result = await InstallCoreAsync(packDir, row, deviceId, ct);
+        ReportService.Add(ReportKind.DriverInstall,
+            row.DeviceName.Length > 0 ? row.DeviceName : row.Hwid,
+            result.Ok ? "" : result.Message,
+            result.Ok);
+        return result;
+    }
+
+    private static async Task<(bool Ok, bool RebootRequired, string Message)> InstallCoreAsync(
         string packDir, DriverRow row, string deviceId, CancellationToken ct)
     {
         if (!IsAdmin || !DriverRow.IsSafeInfPath(row.InfPath))

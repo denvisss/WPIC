@@ -83,7 +83,7 @@ internal static class Program
                     .GroupBy(b => b.DataContext).Select(g => g.First()).ToList();
                 Check(rows.Count > 0, "rows rendered");
                 Check(rows.All(r => RowDotColor(r) == colors[((BuiltinAppVm)r.DataContext).Risk]), "risk dots colored per risk");
-                Check(vms.All(v => v.RiskLabel == L10n.T("tweaks.risk." + v.Risk)), "risk labels shown");
+                Check(vms.All(v => v.RiskLabel == L10n.T("bloat.tier." + v.Tier)), "tier labels shown");
                 var boxes = Descendants(items).OfType<CheckBox>().ToList();
                 Check(boxes.Count > 0 && boxes.All(b => b.IsEnabled == ((BuiltinAppVm)b.DataContext).CanSelect),
                     "checkbox per rendered row, enabled per removability");
@@ -151,6 +151,13 @@ internal static class Program
                 var cmbLang = (ComboBox)settings.FindName("CmbLang");
                 Check(cmbTheme.Items.Count == 3 && cmbLang.Items.Count == 3, "theme/lang combos have 3 options");
                 Check(cmbLang.SelectedIndex == 1, "current language preselected");
+
+                // Обновление каталога: кнопка есть, подпись состояния заполнена.
+                var btnCatalog = (Button)settings.FindName("BtnUpdateCatalog")!;
+                var txtCatalog = (TextBlock)settings.FindName("TxtCatalogStatus")!;
+                Check(btnCatalog.IsVisible, "catalog update button visible");
+                Check(!string.IsNullOrWhiteSpace((string)btnCatalog.Content), "catalog update button labelled");
+                Check(!string.IsNullOrWhiteSpace(txtCatalog.Text), "catalog state shown: " + txtCatalog.Text);
                 cmbTheme.IsDropDownOpen = true;
                 settings.UpdateLayout();
                 await Capture(settings, "settings-combo-open.png");

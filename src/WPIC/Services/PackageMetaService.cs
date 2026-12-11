@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -29,11 +30,23 @@ public static class PackageMetaService
 
     private static string CacheDir => Path.Combine(LogService.DataDirectory, "manifests");
 
+    /// <summary>
+    /// Метаданные в памяти: каталог запрашивает описание и домашнюю страницу одного пакета
+    /// несколько раз (строка каталога, иконка, список обновлений), и каждый раз это был
+    /// разбор JSON с диска. Ключ включает язык: при смене языка кэш не смешивается.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, ManifestInfo> Memory = new();
+
     /// <summary>Предпочтение языка описаний: system | ru | en (берётся из настроек языка интерфейса).</summary>
     public static string LanguagePreference { get; set; } = "system";
 
     public static async Task<ManifestInfo?> GetAsync(string packageId, CancellationToken ct = default)
     {
+        var memoryKey = packageId + "|" + LanguagePreference;
+        if (Memory.TryGetValue(memoryKey, out var cachedInfo) &&
+            DateTime.UtcNow - cachedInfo.FetchedUtc < Ttl)
+            return cachedInfo;
+
         Directory.CreateDirectory(CacheDir);
         var cacheFile = Path.Combine(CacheDir, MakeSafe(packageId) + "." + LanguagePreference + ".json");
         try
@@ -44,7 +57,10 @@ public static class PackageMetaService
                 var text = await File.ReadAllTextAsync(cacheFile, ct);
                 var cached = JsonSerializer.Deserialize<ManifestInfo>(text, Json.Options);
                 if (cached != null && cached.HasData && cached.Locale != null && DateTime.UtcNow - cached.FetchedUtc < Ttl)
+                {
+                    Memory[memoryKey] = cached;
                     return cached;
+                }
             }
         }
         catch
@@ -56,6 +72,7 @@ public static class PackageMetaService
         if (info == null) return null;
 
         info.FetchedUtc = DateTime.UtcNow;
+        Memory[memoryKey] = info;
         try
         {
             await File.WriteAllTextAsync(cacheFile, JsonSerializer.Serialize(info, Json.Options), ct);

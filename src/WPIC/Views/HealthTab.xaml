@@ -59,6 +59,10 @@
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding Detail}" FontSize="12" Margin="0,3,0,0"
                                                Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap"/>
+                                    <Button Content="{loc:L10n health.fix.install}" Margin="0,7,0,0"
+                                            Padding="10,2" FontSize="11" HorizontalAlignment="Left"
+                                            Visibility="{Binding FixVisibility}" Tag="{Binding FixAppId}"
+                                            Click="BtnFix_Click"/>
                                 </StackPanel>
                             </Grid>
                         </Border>

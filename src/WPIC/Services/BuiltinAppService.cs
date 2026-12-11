@@ -18,6 +18,12 @@ public class BuiltinApp
     public string DisplayName { get; set; } = "";
     public DateTime? InstallDate { get; set; }
     public string? IconPath { get; set; }
+
+    /// <summary>
+    /// Программа вне Store (Edge, OneDrive): не видна в Get-AppxPackage,
+    /// проверяется и удаляется через winget.
+    /// </summary>
+    public bool IsWinget { get; set; }
 }
 
 public class RemovedAppRecord
@@ -26,6 +32,9 @@ public class RemovedAppRecord
     public string PackageFullName { get; set; } = "";
     public string PackageFamilyName { get; set; } = "";
     public DateTime RemovedUtc { get; set; }
+
+    /// <summary>Удалено через winget: возвращается командой winget install, а не Add-AppxPackage.</summary>
+    public bool IsWinget { get; set; }
 }
 
 public class ProvisionedPackage
@@ -84,16 +93,36 @@ public static class BuiltinAppService
 
     public static bool InCatalog(string packageName) => Entries.ContainsKey(packageName);
 
-    /// <summary>Удаление этого пакета опасно для системы.</summary>
-    public static bool IsUnsafe(string packageName) => EntryOf(packageName)?.IsUnsafe == true;
+    /// <summary>Уровень записи каталога; вне каталога — optional.</summary>
+    public static string TierOf(string packageName) =>
+        EntryOf(packageName)?.NormalizedTier ?? BloatTier.Optional;
+
+    /// <summary>Удаление заблокировано навсегда: ломает Windows или не восстанавливается.</summary>
+    public static bool IsBlocked(string packageName) => TierOf(packageName) == BloatTier.System;
+
+    /// <summary>Требует явного разрешения: ломает конкретный сценарий.</summary>
+    public static bool NeedsPermission(string packageName) => TierOf(packageName) == BloatTier.Caution;
+
+    /// <summary>Совместимость с прежним вызовом: «опасное» значит требующее разрешения.</summary>
+    public static bool IsUnsafe(string packageName) => NeedsPermission(packageName);
 
     /// <summary>Насколько безопасно удалять приложение: green | yellow | red.</summary>
-    public static string RiskOf(string packageName) => EntryOf(packageName)?.Tier switch
+    public static string RiskOf(string packageName) => TierOf(packageName) switch
     {
-        BloatTier.Safe => "green",
-        BloatTier.Unsafe => "red",
-        _ => "yellow"
+        BloatTier.Recommended => "green",
+        BloatTier.Optional => "yellow",
+        _ => "red"
     };
+
+    /// <summary>Приложение из этой версии Windows; записи для другой системы не показываем.</summary>
+    public static bool SupportsCurrentOs(string packageName)
+    {
+        var entry = EntryOf(packageName);
+        return entry == null || entry.SupportsOs(DriverPackService.IsWindows11);
+    }
+
+    /// <summary>Язык интерфейса английский: выбирает En-варианты текстов каталога.</summary>
+    public static bool EnglishUi => string.Equals(L10n.CurrentLanguage, "en", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Идентификаторы пресета; пусто, если пресета нет.</summary>
     public static IReadOnlyList<string> PresetIds(string key) =>
@@ -121,11 +150,18 @@ public static class BuiltinAppService
             "Select-Object Name, PackageFullName, PackageFamilyName, InstallLocation, NonRemovable | " +
             "ConvertTo-Json -Depth 3";
         var json = await RunPowerShellAsync(script, ct);
-        var apps = MatchCatalog(ParsePackages(json));
+        var apps = MatchCatalog(ParsePackages(json))
+            .Where(a => SupportsCurrentOs(a.Name))
+            .ToList();
         foreach (var app in apps)
         {
             var (displayName, iconPath) = ReadManifest(app.InstallLocation);
-            app.DisplayName = ResolveDisplayName(app.PackageFullName, displayName) ?? FriendlyName(app);
+            // Понятное название из каталога важнее манифеста: манифест часто отдаёт
+            // служебное имя вроде Microsoft.BingNews или пустую строку.
+            var catalogName = EntryOf(app.Name)?.NameText(EnglishUi);
+            app.DisplayName = !string.IsNullOrWhiteSpace(catalogName)
+                ? catalogName!
+                : ResolveDisplayName(app.PackageFullName, displayName) ?? FriendlyName(app);
             app.IconPath = iconPath;
             try
             {
@@ -137,7 +173,48 @@ public static class BuiltinAppService
                 // дата не критична
             }
         }
+
+        apps.AddRange(await ListDesktopEntriesAsync(ct));
         return apps.OrderBy(a => a.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Программы вне Store (Edge, OneDrive) не видны в Get-AppxPackage: их присутствие
+    /// проверяется через winget, а удаление идёт командой winget uninstall.
+    /// Без этого записи таких приложений в каталоге были бы нерабочими.
+    /// </summary>
+    private static async Task<List<BuiltinApp>> ListDesktopEntriesAsync(CancellationToken ct)
+    {
+        var entries = Bloat.Value.Apps
+            .Where(e => e.IsWingetRemoval && e.SupportsOs(DriverPackService.IsWindows11))
+            .ToList();
+        if (entries.Count == 0) return new List<BuiltinApp>();
+
+        HashSet<string> installed;
+        try
+        {
+            installed = await WingetService.GetInstalledIdsAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // winget недоступен — показывать нечего, раздел работает без этих записей
+            return new List<BuiltinApp>();
+        }
+        if (installed.Count == 0) return new List<BuiltinApp>();
+
+        return entries
+            .Where(entry => installed.Contains(entry.Id))
+            .Select(entry => new BuiltinApp
+            {
+                Name = entry.Id,
+                DisplayName = entry.NameText(EnglishUi) is { Length: > 0 } name ? name : entry.Id,
+                IsWinget = true
+            })
+            .ToList();
     }
 
     /// <summary>ConvertTo-Json отдаёт объект для одного пакета и массив для нескольких.</summary>
@@ -310,33 +387,89 @@ public static class BuiltinAppService
 
     public static async Task RemoveAsync(BuiltinApp app, IProgress<string>? log = null, bool removeProvisioned = false, CancellationToken ct = default)
     {
+        // Программы вне Store удаляются своим способом: Remove-AppxPackage их не видит.
+        if (app.IsWinget)
+        {
+            await RemoveDesktopAsync(app, log, ct);
+            return;
+        }
+
         log?.Report(L10n.T("bloat.log.removing", app.DisplayName));
-        var script =
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
-            $"Remove-AppxPackage -Package '{Escape(app.PackageFullName)}' -ErrorAction Stop";
-        await RunPowerShellAsync(script, ct);
+        try
+        {
+            var script =
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
+                $"Remove-AppxPackage -Package '{Escape(app.PackageFullName)}' -ErrorAction Stop";
+            await RunPowerShellAsync(script, ct);
 
-        // Remove-AppxPackage может завершиться успешно, не удалив пакет, — проверяем факт
-        var check =
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
-            $"if (Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{Escape(app.PackageFullName)}' }}) {{ 'present' }}";
-        if ((await RunPowerShellAsync(check, ct)).Contains("present"))
-            throw new InvalidOperationException(L10n.T("bloat.err.stillPresent"));
+            // Remove-AppxPackage может завершиться успешно, не удалив пакет, — проверяем факт
+            var check =
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
+                $"if (Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{Escape(app.PackageFullName)}' }}) {{ 'present' }}";
+            if ((await RunPowerShellAsync(check, ct)).Contains("present"))
+                throw new InvalidOperationException(L10n.T("bloat.err.stillPresent"));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportService.Add(ReportKind.BloatRemove, app.DisplayName, ex.Message, false);
+            throw;
+        }
 
-        var records = LoadRemoved();
-        records.RemoveAll(r => r.PackageFamilyName == app.PackageFamilyName);
-        records.Add(new RemovedAppRecord
+        SaveRemoval(new RemovedAppRecord
         {
             Name = app.Name,
             PackageFullName = app.PackageFullName,
             PackageFamilyName = app.PackageFamilyName,
             RemovedUtc = DateTime.UtcNow
         });
-        SaveRemoved(records);
         log?.Report(L10n.T("bloat.log.removed", app.DisplayName));
+        ReportService.Add(ReportKind.BloatRemove, app.DisplayName,
+            removeProvisioned ? L10n.T("report.detail.provisioned") : "", true);
 
         if (removeProvisioned)
             await RemoveProvisionedAsync(app.Name, log, ct);
+    }
+
+    /// <summary>Удаление программы вне Store через winget с проверкой факта удаления.</summary>
+    private static async Task RemoveDesktopAsync(BuiltinApp app, IProgress<string>? log, CancellationToken ct)
+    {
+        log?.Report(L10n.T("bloat.log.removing", app.DisplayName));
+        try
+        {
+            var code = await WingetService.UninstallAsync(app.DisplayName, app.Name, log, ct);
+            if (code != 0)
+                throw new InvalidOperationException(L10n.T("bloat.err.wingetExit", code));
+
+            var still = await WingetService.GetInstalledIdsAsync(ct);
+            if (still.Contains(app.Name))
+                throw new InvalidOperationException(L10n.T("bloat.err.stillPresent"));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportService.Add(ReportKind.BloatRemove, app.DisplayName, ex.Message, false);
+            throw;
+        }
+
+        SaveRemoval(new RemovedAppRecord
+        {
+            Name = app.Name,
+            RemovedUtc = DateTime.UtcNow,
+            IsWinget = true
+        });
+        log?.Report(L10n.T("bloat.log.removed", app.DisplayName));
+        ReportService.Add(ReportKind.BloatRemove, app.DisplayName, "", true);
+    }
+
+    /// <summary>Запоминает удаление, чтобы приложение можно было показать в списке и вернуть.</summary>
+    private static void SaveRemoval(RemovedAppRecord record)
+    {
+        var records = LoadRemoved();
+        records.RemoveAll(r => r.IsWinget == record.IsWinget &&
+            (record.IsWinget
+                ? string.Equals(r.Name, record.Name, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(r.PackageFamilyName, record.PackageFamilyName, StringComparison.OrdinalIgnoreCase)));
+        records.Add(record);
+        SaveRemoved(records);
     }
 
     /// <summary>Удаляет provisioned-пакет, чтобы приложение не ставилось новым пользователям.</summary>
@@ -388,16 +521,39 @@ public static class BuiltinAppService
 
     public static async Task RestoreAsync(RemovedAppRecord record, IProgress<string>? log = null, CancellationToken ct = default)
     {
-        var display = Prettify(record.Name);
+        var display = EntryOf(record.Name)?.NameText(EnglishUi) is { Length: > 0 } catalogName
+            ? catalogName
+            : Prettify(record.Name);
         log?.Report(L10n.T("bloat.log.restoring", display));
-        var script =
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
-            $"Add-AppxPackage -RegisterByFamilyName -MainPackage '{Escape(record.PackageFamilyName)}' -ErrorAction Stop";
-        await RunPowerShellAsync(script, ct);
+        try
+        {
+            if (record.IsWinget)
+            {
+                // Программа вне Store возвращается установкой через winget.
+                var code = await WingetService.InstallByIdAsync(display, record.Name, log, ct);
+                if (code != 0) throw new InvalidOperationException(L10n.T("bloat.err.wingetExit", code));
+            }
+            else
+            {
+                var script =
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
+                    $"Add-AppxPackage -RegisterByFamilyName -MainPackage '{Escape(record.PackageFamilyName)}' -ErrorAction Stop";
+                await RunPowerShellAsync(script, ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportService.Add(ReportKind.BloatRestore, display, ex.Message, false);
+            throw;
+        }
+
         var records = LoadRemoved();
-        records.RemoveAll(r => r.PackageFamilyName == record.PackageFamilyName);
+        records.RemoveAll(r => record.IsWinget
+            ? r.IsWinget && string.Equals(r.Name, record.Name, StringComparison.OrdinalIgnoreCase)
+            : !r.IsWinget && string.Equals(r.PackageFamilyName, record.PackageFamilyName, StringComparison.OrdinalIgnoreCase));
         SaveRemoved(records);
         log?.Report(L10n.T("bloat.log.restored", display));
+        ReportService.Add(ReportKind.BloatRestore, display, "", true);
     }
 
     private static string Escape(string value) => value.Replace("'", "''");

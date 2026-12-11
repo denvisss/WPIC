@@ -45,10 +45,11 @@ public static class WingetService
         var args =
             $"install --id {Quote(wingetId)} -e --silent " +
             "--accept-package-agreements --accept-source-agreements --disable-interactivity";
-        var (code, _) = await RunAsync(args, log, ct);
+        var (code, _) = await RunMutationAsync(args, log, ct);
         log?.Report(code == 0
             ? L10n.T("winget.log.installed", name)
             : L10n.T("winget.log.exitCode", name, code));
+        ReportService.Add(ReportKind.Install, name, wingetId, code == 0);
         return code;
     }
 
@@ -59,10 +60,11 @@ public static class WingetService
         var args =
             $"uninstall --id {Quote(wingetId)} -e --silent " +
             "--accept-source-agreements --disable-interactivity";
-        var (code, _) = await RunAsync(args, log, ct);
+        var (code, _) = await RunMutationAsync(args, log, ct);
         log?.Report(code == 0
             ? L10n.T("winget.log.uninstalled", name)
             : L10n.T("winget.log.exitCode", name, code));
+        ReportService.Add(ReportKind.Uninstall, name, wingetId, code == 0);
         return code;
     }
 
@@ -114,10 +116,11 @@ public static class WingetService
         var args =
             $"upgrade --id {Quote(entry.Id)} -e --silent --include-unknown " +
             "--accept-package-agreements --accept-source-agreements --disable-interactivity";
-        var (code, _) = await RunAsync(args, log, ct);
+        var (code, _) = await RunMutationAsync(args, log, ct);
         log?.Report(code == 0
             ? L10n.T("winget.log.upgraded", entry.Name)
             : L10n.T("winget.log.exitCode", entry.Name, code));
+        ReportService.Add(ReportKind.Upgrade, entry.Name, $"{entry.Version} → {entry.Available}", code == 0);
         return code;
     }
 
@@ -149,7 +152,7 @@ public static class WingetService
     public static async Task<int> EnableWindowsFeatureAsync(string featureName, IProgress<string>? log, CancellationToken ct = default)
     {
         log?.Report(L10n.T("winget.log.feature", featureName));
-        var (code, _) = await RunProcessAsync(
+        var (code, _) = await RunMutationAsync(
             "dism.exe",
             $"/Online /Enable-Feature /FeatureName:{featureName} /All /NoRestart /English",
             log, ct);
@@ -163,15 +166,24 @@ public static class WingetService
 
     /// <summary>Запускает winget и читает его вывод построчно (вывод собирается и передаётся в progress).</summary>
     public static Task<(int ExitCode, IReadOnlyList<string> Lines)> RunAsync(
-        string arguments, IProgress<string>? progress, CancellationToken ct = default)
+        string arguments, IProgress<string>? progress, CancellationToken ct = default) =>
+        RunProcessAsync(WingetPath(), arguments, progress, ct);
+
+    /// <summary>Команда winget, изменяющая систему: установка, обновление, удаление.</summary>
+    private static Task<(int ExitCode, IReadOnlyList<string> Lines)> RunMutationAsync(
+        string arguments, IProgress<string>? progress, CancellationToken ct) =>
+        RunMutationAsync(WingetPath(), arguments, progress, ct);
+
+    private static string WingetPath()
     {
         var alias = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Microsoft", "WindowsApps", "winget.exe");
-        return RunProcessAsync(System.IO.File.Exists(alias) ? alias : "winget", arguments, progress, ct);
+        return System.IO.File.Exists(alias) ? alias : "winget";
     }
 
     private static async Task<(int ExitCode, IReadOnlyList<string> Lines)> RunProcessAsync(
-        string fileName, string arguments, IProgress<string>? progress, CancellationToken ct)
+        string fileName, string arguments, IProgress<string>? progress, CancellationToken ct,
+        TimeSpan? timeout = null, TimeSpan? idleTimeout = null)
     {
         var result = await ProcessRunner.RunAsync(
             fileName,
@@ -180,9 +192,20 @@ public static class WingetService
             progress is null ? null : progress.Report,
             Encoding.UTF8,
             linePrefix: "  ",
-            errorPrefix: "  [!] ");
+            errorPrefix: "  [!] ",
+            timeout: timeout,
+            idleTimeout: idleTimeout);
         return (result.ExitCode, result.Lines);
     }
+
+    /// <summary>
+    /// Запуск команды, изменяющей систему: установка, обновление, удаление, компонент Windows.
+    /// Отдельный предел нужен потому, что такие команды штатно идут дольше запросов.
+    /// </summary>
+    private static Task<(int ExitCode, IReadOnlyList<string> Lines)> RunMutationAsync(
+        string fileName, string arguments, IProgress<string>? progress, CancellationToken ct) =>
+        RunProcessAsync(fileName, arguments, progress, ct,
+            ProcessRunner.InstallTimeout, ProcessRunner.InstallIdleTimeout);
 
     /// <summary>
     /// Оборачивает значение в кавычки для командной строки winget.

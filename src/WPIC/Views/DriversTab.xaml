@@ -61,6 +61,9 @@
                 </ItemsControl>
                 <TextBlock x:Name="TxtOfflineStatus" Margin="0,8,0,0" FontSize="12"
                            Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap"/>
+                <Button x:Name="BtnRemotePack" Margin="0,8,0,0" Padding="12,6" FontSize="12"
+                        HorizontalAlignment="Left" Visibility="Collapsed" Click="BtnRemotePack_Click"
+                        ToolTip="{loc:L10n drivers.remote.tooltip}"/>
                 <TextBlock Text="{loc:L10n drivers.offline.tether}" Margin="0,6,0,0" FontSize="11.5"
                            Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap"/>
             </StackPanel>

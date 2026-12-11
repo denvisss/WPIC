@@ -13,7 +13,10 @@ public static class RestorePointService
             {
                 "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 "Checkpoint-Computer -Description 'WPIC backup' -RestorePointType MODIFY_SETTINGS"
-            });
+            },
+            // Создание точки восстановления на медленном диске идёт дольше обычного запроса.
+            timeout: ProcessRunner.InstallTimeout,
+            idleTimeout: ProcessRunner.InstallIdleTimeout);
         }
         catch (Exception ex)
         {

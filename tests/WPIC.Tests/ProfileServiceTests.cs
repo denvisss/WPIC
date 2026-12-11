@@ -230,7 +230,11 @@ public class LocalizationKeyTests
         "drivers.backup.restoreDone", "drivers.backup.restoreFailed",
         "health.activation.title", "health.disk.title", "health.reboot.title",
         "health.dotnet.title", "health.devices.title",
-        "health.dotnet.desktopOk", "health.dotnet.desktopMissing"
+        "health.dotnet.desktopOk", "health.dotnet.desktopMissing",
+        // подпись действия в отчёте: "report.kind." + ReportKind
+        "report.kind.install", "report.kind.upgrade", "report.kind.uninstall",
+        "report.kind.tweakapply", "report.kind.tweakundo", "report.kind.bloatremove",
+        "report.kind.bloatrestore", "report.kind.driverinstall"
     };
 
     [Fact]

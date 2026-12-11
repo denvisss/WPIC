@@ -45,13 +45,14 @@ internal static class Program
                 Console.WriteLine($"PASS built-in apps loaded: {items.Count}");
 
                 // ---------- каталог: уровни ----------
-                var unsafeItems = items.Where(i => i.IsUnsafe).ToList();
-                Check(unsafeItems.Count > 0, $"unsafe entries visible in the list: {unsafeItems.Count}");
-                Check(unsafeItems.All(i => !i.CanSelect), "no unsafe app can be selected by default");
-                Check(unsafeItems.All(i => i.HasWarning), "every unsafe app explains the risk");
+                var riskyItems = items.Where(i => i.NeedsPermission).ToList();
+                var systemItems = items.Where(i => i.IsBlocked).ToList();
+                Check(riskyItems.Count > 0, $"caution entries visible in the list: {riskyItems.Count}");
+                Check(riskyItems.All(i => !i.CanSelect), "no risky app can be selected by default");
+                Check(riskyItems.All(i => i.HasImpact), "every risky app explains what breaks");
 
-                var safeItems = items.Where(i => !i.IsUnsafe).ToList();
-                Check(safeItems.Count > 0, $"safe/optional entries present: {safeItems.Count}");
+                var safeItems = items.Where(i => !i.NeedsPermission && !i.IsBlocked).ToList();
+                Check(safeItems.Count > 0, $"recommended/optional entries present: {safeItems.Count}");
 
                 // галочка не ставится на опасном
                 var store = items.FirstOrDefault(i => i.PackageName == "Microsoft.WindowsStore");
@@ -116,16 +117,19 @@ internal static class Program
                 Check(!presetText.Contains("PresetOption", StringComparison.Ordinal) && presetText.Length > 0,
                     "preset combo shows a readable name: " + presetText);
 
-                // ---------- разрешение опасного ----------
+                // ---------- разрешение рискованного ----------
                 var allow = (CheckBox)bloat.FindName("ChkAllowUnsafe")!;
                 foreach (var item in items) item.AllowUnsafe = true;
                 // NonRemovable пакеты остаются недоступными всегда — это отдельная защита системы.
-                Check(items.Where(i => i.IsUnsafe && i.IsSelectable).All(i => i.CanSelect),
-                    "unsafe apps become selectable when the mode is on");
+                Check(items.Where(i => i.NeedsPermission && i.IsSelectable).All(i => i.CanSelect),
+                    "risky apps become selectable when the mode is on");
                 Check(items.Where(i => !i.IsSelectable).All(i => !i.CanSelect),
-                    "non-removable packages stay blocked even in unsafe mode");
+                    "non-removable packages stay blocked even in permission mode");
+                // Системные приложения не открываются даже разрешением: после них Windows не восстановить.
+                Check(systemItems.Count == 0 || systemItems.All(i => !i.CanSelect),
+                    "system apps stay blocked even with permission");
                 foreach (var item in items) item.AllowUnsafe = false;
-                Check(items.Where(i => i.IsUnsafe).All(i => !i.CanSelect), "mode off blocks them again");
+                Check(items.Where(i => i.NeedsPermission).All(i => !i.CanSelect), "mode off blocks them again");
 
                 // ---------- состояние системы ----------
                 tabs.SelectedIndex = 1;
@@ -138,9 +142,21 @@ internal static class Program
                 Check(rows.All(r => r.Title != r.GetType().Name), "health titles localized");
                 var status = ((TextBlock)health.FindName("TxtStatus")!).Text;
                 Check(!string.IsNullOrWhiteSpace(status), "health summary shown: " + status);
+
+                // Кнопка «Установить» появляется только у проверок, для которых есть
+                // готовая запись каталога: у остальных её не должно быть вовсе.
+                var fixButtons = Descendants(checks).OfType<Button>()
+                    .Where(b => b.Tag is string tag && tag.Length > 0).ToList();
+                var rowsWithFix = rows.Where(r => r.HasFix).ToList();
+                Check(fixButtons.Count == rowsWithFix.Count,
+                    $"fix button per actionable check: {fixButtons.Count}/{rowsWithFix.Count}");
+                Check(rows.Where(r => !r.HasFix).All(r => r.FixVisibility != Visibility.Visible),
+                    "checks without a known fix show no button");
+                Check(fixButtons.All(b => b.Content is string text && text.Length > 0),
+                    "fix button is labelled");
                 await Capture(window, "health-tab.png");
 
-                Console.WriteLine("UI_CHECK_PASSED: bloat tiers, unsafe blocking, OEM filter, presets, health checks");
+                Console.WriteLine("UI_CHECK_PASSED: bloat tiers, system blocking, descriptions, category filter, presets, health checks");
             }
             catch (Exception ex)
             {
