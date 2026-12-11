@@ -1,0 +1,5 @@
+# Каталог обновлений хэшируется по содержимому: переводы строк должны быть
+# одинаковыми на любой машине, иначе SHA-256 в манифесте не совпадёт.
+catalog/*.json text eol=lf
+src/WPIC/configs/*.json text eol=lf
+src/WPIC/Resources/*.json text eol=lf

@@ -9,12 +9,12 @@
     {
       "name": "tweaks.json",
       "url": "tweaks.json",
-      "sha256": "32f3fab409f7a5573eb0809d92c195bac60a8e043722232894403e441af822da"
+      "sha256": "14de28aab6a0afcb5777093167cf73da7c4b9c31d5fea3b7f8cf5388ce1772f0"
     },
     {
       "name": "bloat.json",
       "url": "bloat.json",
-      "sha256": "0cdcb46b61114afa639f629842a92413a0c1b17727e92d465aaebfbd63711c9f"
+      "sha256": "8d754f1d63a9648aecb63b7bd97c19da491d88c25393f0c57da4fb17b58a51d7"
     }
   ]
 }
